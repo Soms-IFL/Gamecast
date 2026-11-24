@@ -89,7 +89,8 @@ async function poll() {
     if (!r.ok) throw new Error('bad');
     const s = await r.json();
     const t1 = Date.now();
-    NET.offset = s.now + (t1 - t0) / 2 - t1;
+    // the full state is shared between viewers, so the server clock arrives in a header (the tiny "unchanged" reply carries it in the body)
+    NET.offset = (+r.headers.get('X-Server-Now') || s.now) + (t1 - t0) / 2 - t1;
     NET.online = true;
     if (!s.unchanged) { NET.state = s; NET.rev = s.rev; NET.history = null; onState(); }
   } catch (e) {
@@ -100,7 +101,7 @@ function curRosters() { return NET.state && NET.state.season && NET.state.season
 const seasonCache = {};
 async function seasonDetail(n) {
   if (NET.state && NET.state.season && NET.state.season.number === n) return NET.state.season;
-  if (!seasonCache[n]) { const r = await fetch('/api/history/' + n, { cache: 'no-store' }); seasonCache[n] = await r.json(); }
+  if (!seasonCache[n]) { const r = await fetch('/api/history/' + n, { cache: 'no-cache' }); seasonCache[n] = await r.json(); } // archived seasons never change: the browser keeps them and revalidates
   return seasonCache[n];
 }
 async function seasonRosters(n) { try { return (await seasonDetail(n)).rosters || IFL.DEFAULT_ROSTERS; } catch (e) { return IFL.DEFAULT_ROSTERS; } }
@@ -683,8 +684,30 @@ function confetti(colors) {
 // ---------------------------------------------------------------- fullscreen ("theater") mode
 // Moves the scoreboard, field and last-play strip into a full-screen stage; everything keeps running.
 const Theater = (() => {
-  let on = false, slots = [];
+  let on = false, slots = [], ro = null, raf = 0, idleT = 0, lock = null, lastTap = null;
+  const RATIO = 1200 / 533.3; // the field's shape (its SVG viewBox)
   const parts = () => [$('#board'), document.querySelector('.fieldcard .fieldwrap'), document.querySelector('.fieldcard .lastplay')];
+  // Size the stage so the scoreboard, field and play text fill the screen exactly, whatever the screen: measured, not guessed,
+  // so it is right with collapsing browser toolbars, notches, tablets in either orientation and TVs.
+  function fit() {
+    raf = 0; if (!on) return;
+    const T = $('#theater'), st = $('#theaterStage'), fw = st.querySelector('.fieldwrap'); if (!fw) return;
+    const cs = getComputedStyle(T);
+    const aw = T.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), ah = T.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    if (aw < 50 || ah < 50) return;
+    st.style.setProperty('--tz', Math.max(1, Math.min(3, Math.min(aw, ah * 1.78) / 1100)).toFixed(3)); // bigger screens get a bigger scoreboard
+    let w = aw;
+    for (let i = 0; i < 3; i++) { st.style.width = w + 'px'; const chrome = st.getBoundingClientRect().height - fw.getBoundingClientRect().height; w = Math.max(240, Math.min(aw, (ah - chrome) * RATIO)); }
+    st.style.width = w + 'px';
+    const h = st.getBoundingClientRect().height;
+    if (h > ah + 1) st.style.width = Math.max(240, w * ah / h) + 'px'; // text wrapped differently than measured: shrink to fit
+    fitOverlay();
+  }
+  const refit = () => { if (on && !raf) raf = requestAnimationFrame(fit); };
+  // hide the buttons and mouse cursor after a few idle seconds; any touch, click or movement brings them back
+  function wake() { const T = $('#theater'); T.classList.remove('idle'); clearTimeout(idleT); if (on) idleT = setTimeout(() => T.classList.add('idle'), 3000); }
+  async function keepAwake() { try { if (on && !lock && navigator.wakeLock && !document.hidden) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } } catch (e) { lock = null; } }
+  function letSleep() { try { if (lock) lock.release(); } catch (e) {} lock = null; }
   function enter() {
     if (on) return; on = true;
     const th = $('#theater'); th.classList.remove('hide');
@@ -695,13 +718,18 @@ const Theater = (() => {
     const fs = th.requestFullscreen || th.webkitRequestFullscreen;
     if (fs) { try { const pr = fs.call(th); if (pr && pr.catch) pr.catch(() => {}); } catch (e) {} }
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
-    fsIcon(); requestAnimationFrame(fitOverlay); setTimeout(fitOverlay, 300);
+    if (window.ResizeObserver) { ro = new ResizeObserver(refit); slots.forEach(({ el }, i) => { if (i !== 1) ro.observe(el); }); }
+    fsIcon(); fit(); requestAnimationFrame(fit); setTimeout(fit, 300); setTimeout(fit, 900); // again once the browser has finished switching to fullscreen
+    wake(); keepAwake();
   }
   function exit() {
     if (!on) return; on = false;
+    if (ro) { ro.disconnect(); ro = null; }
+    clearTimeout(idleT); letSleep(); lastTap = null;
     slots.forEach(({ el, mark }) => { mark.parentNode.insertBefore(el, mark); mark.remove(); });
     slots = [];
-    $('#theater').classList.add('hide');
+    const st = $('#theaterStage'); st.style.width = ''; st.style.removeProperty('--tz');
+    $('#theater').classList.add('hide'); $('#theater').classList.remove('idle');
     document.body.style.overflow = '';
     const fe = document.fullscreenElement || document.webkitFullscreenElement;
     if (fe) { try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} }
@@ -714,8 +742,20 @@ const Theater = (() => {
       : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
     $('#btnFs').title = on ? 'Exit fullscreen (Esc)' : 'Fullscreen';
   }
-  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && on) exit(); });
-  document.addEventListener('webkitfullscreenchange', () => { if (!document.webkitFullscreenElement && on) exit(); });
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && on) exit(); else refit(); });
+  document.addEventListener('webkitfullscreenchange', () => { if (!document.webkitFullscreenElement && on) exit(); else refit(); });
+  window.addEventListener('resize', refit); window.addEventListener('orientationchange', refit);
+  if (window.visualViewport) visualViewport.addEventListener('resize', refit);
+  document.addEventListener('visibilitychange', () => { if (on && !document.hidden) keepAwake(); });
+  const T = $('#theater');
+  ['pointermove', 'pointerdown', 'keydown'].forEach(ev => T.addEventListener(ev, wake, { passive: true }));
+  // double-click / double-tap the field to go fullscreen or leave it
+  const fieldwrap = document.querySelector('.fieldcard .fieldwrap');
+  fieldwrap.addEventListener('pointerup', e => {
+    if (e.target.closest('button')) return;
+    const now = Date.now(), p = lastTap; lastTap = { t: now, x: e.clientX, y: e.clientY };
+    if (p && now - p.t < 320 && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 40) { lastTap = null; (on ? exit : enter)(); }
+  });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && on) exit(); if ((e.key === 'f' || e.key === 'F') && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && view === 'game') (on ? exit : enter)(); });
   return { enter, exit, toggle: () => (on ? exit() : enter()), icon: fsIcon, get on() { return on; } };
 })();
@@ -1798,9 +1838,24 @@ function renderAdmin() {
   const played = S ? S.games.filter(g => g.result).length : 0;
   const total = S ? S.games.filter(g => !g.playoff).length + 3 : 0;
   const lg = liveGame(), ng = nextGame();
+  // can the start of the (next) season still be moved? Only before its first game has begun.
+  const nowMs = serverNow(), started = !!S && S.games.some(g => g.result || (g.airStart != null && g.airStart <= nowMs));
+  const firstAir = S ? S.games.reduce((m, g) => (g.airStart != null && g.airStart < m ? g.airStart : m), Infinity) : Infinity;
+  let ss;
+  if (S && !S.champion && !started) ss = { can: true, label: `Season ${S.number} kicks off`, when: isFinite(firstAir) ? firstAir : null };
+  else if (S && S.champion && st.nextSeasonAt) ss = { can: true, label: `Season ${S.number + 1} is set to kick off`, when: st.nextSeasonAt };
+  else if (S && S.champion) ss = { can: false, note: `Season ${S.number} is complete and the next season is not set to start automatically. Turn on "Start the next season automatically" in Schedule settings, or use "Start new season".` };
+  else ss = { can: false, note: `Season ${S ? S.number : ''} is under way, so its start can no longer move. Once it ends, the next season's start can be changed here.` };
+  const today = new Date(), todayStr = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
   body.innerHTML = `
   <div class="hgrid">
   <div>
+    <div class="card panel" style="margin-bottom:12px"><div class="hd"><h3>Season start</h3></div>
+      ${ss.can ? `<div class="kv"><span>${ss.label}</span><span><b>${ss.when ? fmtWhen(ss.when) : s.paused ? 'when the schedule is resumed' : '—'}</b></span></div>
+      <div class="form"><label>New start date<input type="date" id="ssDate" min="${todayStr}"><span class="hint" id="ssHint">Games start at ${esc(s.dailyStart)} (First game each day, in Schedule settings), server time (${esc(st.tz)}).</span></label></div>
+      <div class="row" style="padding:0 16px 14px"><button class="btn primary" id="btnSeasonStart" disabled>Change start date</button></div>`
+      : `<div class="muted" style="padding:12px 16px 14px;font-size:13px">${esc(ss.note)}</div>`}
+    </div>
     <div class="card panel" style="margin-bottom:12px"><div class="hd"><h3>Broadcast status</h3><span style="flex:1"></span><button class="btn" id="btnSignOut">Sign out</button></div>
       <div class="kv">
         <span>Season</span><span>${S ? 'Season ' + S.number + (S.champion ? ' (complete)' : '') : '—'}</span>
@@ -1879,7 +1934,7 @@ function renderAdmin() {
     $('#preview').innerHTML = rows.join('');
   };
   ['#sDaily', '#sDays', '#sGap', '#sBreak', '#sAuto'].forEach(id => { $(id).oninput = preview; $(id).onchange = preview; }); preview();
-  const act = async (fn, okText) => { try { await fn(); adminMsg = { text: okText }; NET.rev = 0; await poll(); renderAdmin(); } catch (er) { if (er.status === 401) { adminKey = null; store.del('ifl-admin', true); } adminMsg = { text: er.message, err: true }; renderAdmin(); } };
+  const act = async (fn, okText) => { try { const res = await fn(); adminMsg = { text: typeof okText === 'function' ? okText(res) : okText }; NET.rev = 0; await poll(); renderAdmin(); } catch (er) { if (er.status === 401) { adminKey = null; store.del('ifl-admin', true); } adminMsg = { text: er.message, err: true }; renderAdmin(); } };
   $('#btnSignOut').onclick = () => { adminKey = null; store.del('ifl-admin', true); adminMsg = null; renderAdmin(); };
   $('#btnPause').onclick = () => act(() => adminCall('pause', { paused: !s.paused }), s.paused ? 'Schedule resumed.' : 'Schedule paused.');
   $('#btnAirNow').onclick = () => act(() => adminCall('airNow'), 'Next game is starting now.');
@@ -1896,6 +1951,17 @@ function renderAdmin() {
     const v = $('#nsAt').value; const at = v ? new Date(v).getTime() : null;
     act(() => adminCall('newSeason', { startAt: at }), 'New season created.');
   };
+  if (ss.can) {
+    const dateEl = $('#ssDate'), btn = $('#btnSeasonStart');
+    dateEl.oninput = () => { // show when the first game would actually kick off
+      btn.disabled = !dateEl.value;
+      if (!dateEl.value) return;
+      const [y, m, d] = dateEl.value.split('-').map(Number), [hh, mm] = s.dailyStart.split(':').map(Number);
+      let k = new Date(y, m - 1, d, hh, mm); if (k.getTime() < serverNow()) k = new Date(k.getTime() + 86400000);
+      $('#ssHint').textContent = `First kickoff: ${fmtWhen(k.getTime())}. Games start at ${s.dailyStart} (First game each day, in Schedule settings), server time (${st.tz}).`;
+    };
+    btn.onclick = () => act(() => adminCall('seasonStart', { startDate: dateEl.value }), r => `Season start moved to ${fmtWhen(r.firstGame)}.${r.paused ? ' The schedule is paused, so games will be timed when you resume it.' : ''}`);
+  }
   wireStadiumAdmin(act);
   $('#btnSave').onclick = () => act(() => adminCall('settings', { dailyStart: $('#sDaily').value, seasonDays: +$('#sDays').value, gapMin: +$('#sGap').value, breakDays: +$('#sBreak').value, autoNext: $('#sAuto').checked }), 'Schedule saved and games rescheduled.');
 }

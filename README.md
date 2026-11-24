@@ -126,6 +126,7 @@ Open the **Admin** tab and sign in with the admin password.
   The admin panel previews the day-by-day plan for whatever you enter.
 - **First game each day / Minutes between game starts:** when each day's games begin and how far apart they are. Times use the **server's** time zone. Viewers see times converted to their own clock.
 - **Break between seasons (days)** and **Start the next season automatically:** with the defaults, the next season starts the day after the IFL Bowl.
+- **Season start (Admin → Season start):** move the start of a season that hasn't begun yet. It works when the previous season has ended and the new one is created or waiting to be created. Pick a date and the whole calendar shifts: Week 1 starts that day at "First game each day". Once the season's first game has begun, the date is locked (use **Start new season** instead).
 - **Pause / Resume schedule:** stops new games from airing. A game already on air finishes.
 - **Start next game now:** airs the next scheduled game right away, then the rest follow the schedule.
 - **Sim next game instantly / Finish season instantly:** records results without broadcasting them. Useful for catching up or testing.
@@ -141,7 +142,7 @@ Put logo images in **`public/logos/`**, named after the team: for example `bould
 - team pages
 - the end zones, and midfield for the home team
 
-Transparent PNGs look best. `.webp`, `.svg` and `.jpg` also work. Teams without a logo keep their coloured badge. See `public/logos/README.txt` for every accepted name.
+Big files are fine: the server automatically makes smaller copies of large PNG logos (kept in `data/thumbs/`, your originals are never changed) and the browser remembers them, so pages load fast and repeat visits download nothing. Transparent PNGs look best. `.webp`, `.svg` and `.jpg` also work (those are sent as they are, so keep them small). Teams without a logo keep their coloured badge. See `public/logos/README.txt` for every accepted name.
 
 ## Players, injuries and the offseason
 
@@ -169,7 +170,7 @@ The Bowl also gets a short pregame break after the semifinals on finals day. Whi
 - **Live:** the game on air, ESPN Gamecast style.
   - **Joining:** viewers who join late land on the current play. When nothing is on air, a pregame card counts down to kickoff.
   - **Tabs:** Gamecast (field, drive tracker, win probability, scoring summary, game leaders, line score), Box Score, Play-by-Play grouped by drive, and Team Stats.
-  - **Fullscreen:** the ⛶ button on the field, or press F, shows just the scoreboard and field across the whole screen.
+  - **Fullscreen:** the ⛶ button on the field, pressing F, or double-clicking / double-tapping the field shows just the scoreboard and field. It is sized to the real screen (phones, tablets in either orientation, TVs), the scoreboard grows on big screens, the buttons and cursor hide after a few seconds (touch or move to bring them back), and the screen is kept awake where the browser allows it (needs HTTPS or `localhost`). Esc leaves it.
   - **Kickoff intro:** every game opens with a team-versus-team intro.
 - **Season:** IFL West and IFL East standings, the playoff picture, the schedule with air times, results and league leaders. Any finished game can be **replayed** at your own pace (1×–10×).
 - **History:** champions, all-time standings, league records, and every past season's standings, leaders and results, all replayable.

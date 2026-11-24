@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const os = require('os');
+const zlib = require('zlib');
 const IFL = require('./public/engine.js');
 
 const PUB = path.join(__dirname, 'public');
@@ -21,6 +22,8 @@ const DB_FILE = path.join(DATA_DIR, 'league.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const BREAK_MS = 60 * 1000; // minimum break after a game before the next can start
 fs.mkdirSync(DATA_DIR, { recursive: true });
+const thumbs = require('./thumbs.js')(path.join(DATA_DIR, 'thumbs')); // smaller copies of big logo files (originals untouched)
+const LOGO_W = 384; // width the site asks for; enough for a 190px logo on a 2x screen
 
 // ------------------------------------------------------------------ config / password
 function readJSON(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'utf8').trim()); } catch (e) { return fallback; } }
@@ -373,7 +376,7 @@ function findLogos() {
   for (const t of IFL.TEAMS) {
     const keys = [t.id, t.city, t.name, t.city + t.name].map(squash);
     const hit = files.find(f => keys.includes(squash(f.replace(/\.[^.]+$/, ''))));
-    if (hit) { let v = 0; try { v = Math.round(fs.statSync(path.join(LOGO_DIR, hit)).mtimeMs); } catch (e) {} out[t.id] = 'logos/' + encodeURIComponent(hit) + '?v=' + v; }
+    if (hit) { let v = 0; try { v = Math.round(fs.statSync(path.join(LOGO_DIR, hit)).mtimeMs); } catch (e) {} out[t.id] = 'logos/' + encodeURIComponent(hit) + '?v=' + v + '&w=' + LOGO_W; }
   }
   return out;
 }
@@ -389,6 +392,73 @@ function readBody(req) {
     req.on('error', reject);
   });
 }
+// ---- caching + compression
+// Static files: logos (their URL carries a version) are cached for a year, other images for a day, and code/pages are
+// revalidated with an ETag, so a returning visitor downloads nothing but a tiny "304 not modified" per file.
+// Text is compressed with brotli or gzip (once per file, kept in memory).
+const COMPRESSIBLE = /^(text\/|application\/(json|javascript)|image\/svg)/;
+const pickEncoding = req => { const h = String(req.headers['accept-encoding'] || ''); return /\bbr\b/.test(h) ? 'br' : /\bgzip\b/.test(h) ? 'gzip' : null; };
+function compress(enc, buf, quality) {
+  return new Promise((resolve, reject) => {
+    const cb = (e, out) => (e ? reject(e) : resolve(out));
+    if (enc === 'br') zlib.brotliCompress(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: quality || 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }, cb);
+    else zlib.gzip(buf, { level: quality ? 6 : 9 }, cb);
+  });
+}
+const etagMatches = (header, etag) => !!header && String(header).split(',').some(x => x.trim().replace(/^W\//, '') === etag.replace(/^W\//, '') || x.trim() === '*');
+const packed = new Map(); // "etag|encoding" -> compressed Buffer
+function remember(key, make) {
+  if (packed.has(key)) return packed.get(key);
+  const p = make().catch(e => { packed.delete(key); throw e; });
+  packed.set(key, p);
+  if (packed.size > 200) packed.delete(packed.keys().next().value);
+  return p;
+}
+async function serveStatic(req, res, p, url) {
+  let rel; try { rel = decodeURIComponent(p === '/' ? '/index.html' : p); } catch (e) { return send(res, 400, 'Bad request', 'text/plain'); }
+  const file = path.normalize(path.join(PUB, rel));
+  if (!file.startsWith(PUB + path.sep)) return send(res, 403, 'Forbidden', 'text/plain');
+  let st; try { st = await fs.promises.stat(file); } catch (e) { return send(res, 404, 'Not found', 'text/plain'); }
+  if (!st.isFile()) return send(res, 404, 'Not found', 'text/plain');
+  const ext = path.extname(file).toLowerCase(), type = TYPES[ext] || 'application/octet-stream';
+  const isImage = /^image\//.test(type) && ext !== '.svg';
+  // a smaller copy of a big logo, when the page asks for one (?w=384)
+  const w = rel.startsWith('/logos/') ? +url.searchParams.get('w') : 0;
+  const thumb = w ? thumbs.get(file, w) : null;
+  const etag = 'W/"' + st.size.toString(36) + '-' + Math.round(st.mtimeMs).toString(36) + (thumb ? '-w' + w : '') + '"';
+  const versioned = rel.startsWith('/logos/') && url.searchParams.has('v');
+  const head = {
+    'Content-Type': type, 'ETag': etag, 'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : isImage ? 'public, max-age=86400' : 'no-cache',
+  };
+  const squash = COMPRESSIBLE.test(type);
+  if (squash) head['Vary'] = 'Accept-Encoding';
+  if (etagMatches(req.headers['if-none-match'], etag)) { res.writeHead(304, head); return res.end(); }
+  const enc = squash ? pickEncoding(req) : null;
+  if (enc) {
+    const body = await remember(file + '|' + etag + '|' + enc, async () => compress(enc, await fs.promises.readFile(file), 9));
+    res.writeHead(200, Object.assign({ 'Content-Encoding': enc, 'Content-Length': body.length }, head));
+    return res.end(req.method === 'HEAD' ? undefined : body);
+  }
+  if (thumb) { res.writeHead(200, Object.assign({ 'Content-Length': thumb.length }, head)); return res.end(req.method === 'HEAD' ? undefined : thumb); }
+  res.writeHead(200, Object.assign({ 'Content-Length': st.size }, head));
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+}
+// JSON API replies: compressed when big. `key` lets identical bodies share one compressed copy; `etag` allows a 304.
+async function sendJSON(req, res, body, opt) {
+  opt = opt || {};
+  const json = typeof body === 'string' ? body : JSON.stringify(body);
+  const head = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': opt.etag ? 'no-cache' : 'no-store', 'X-Content-Type-Options': 'nosniff', 'Vary': 'Accept-Encoding' };
+  if (opt.now) head['X-Server-Now'] = String(opt.now);
+  if (opt.etag) { head['ETag'] = opt.etag; if (etagMatches(req.headers['if-none-match'], opt.etag)) { res.writeHead(304, head); return res.end(); } }
+  const enc = json.length > 1024 ? pickEncoding(req) : null;
+  if (!enc) { res.writeHead(200, head); return res.end(json); }
+  const buf = Buffer.from(json), out = opt.key ? await remember(opt.key + '|' + enc, () => compress(enc, buf, 4)) : await compress(enc, buf, 4);
+  res.writeHead(200, Object.assign({ 'Content-Encoding': enc, 'Content-Length': out.length }, head));
+  res.end(out);
+}
+
 const fails = new Map();
 function rateLimited(ip) {
   const r = fails.get(ip); if (!r) return false;
@@ -397,6 +467,15 @@ function rateLimited(ip) {
 }
 function noteFail(ip) { const r = fails.get(ip) || { n: 0, t: Date.now() }; r.n++; fails.set(ip, r); }
 
+let stateCache = null;
+function stateBody() { // cached per revision (and for at most 5s, as a safety net)
+  const t = Date.now();
+  if (!stateCache || stateCache.rev !== db.rev || t - stateCache.at > 5000) {
+    const s = publicState(); delete s.now; // the clock travels in the X-Server-Now header so every viewer can share one body
+    stateCache = { rev: db.rev, at: t, json: JSON.stringify(s) };
+  }
+  return stateCache;
+}
 function publicState() {
   const S = db.season;
   return {
@@ -463,6 +542,32 @@ const admin = {
     newSeason(at && at > Date.now() ? at : null);
     return { ok: true };
   },
+  // Move the start of a season that hasn't begun. Works in two situations:
+  //  1) The season exists but no game has started yet (for example the new season created after the IFL Bowl): its whole
+  //     calendar moves, so Week 1 begins on the first daily slot at or after the chosen time.
+  //  2) The last season is finished and the next one is waiting to be created automatically: its start is moved.
+  // Games always start at "First game each day" (Schedule settings); this picks the day.
+  seasonStart: b => {
+    const now = Date.now(), [hh, mm] = hhmm();
+    let at = NaN;
+    const ymd = b && typeof b.startDate === 'string' && b.startDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (ymd) at = new Date(+ymd[1], +ymd[2] - 1, +ymd[3], hh, mm, 0, 0).getTime(); // a calendar date, read in the server's time zone
+    else if (b && b.startAt != null) at = +b.startAt;
+    if (!(at > 0)) throw new Error('Pick a start date.');
+    if (at < now - 86400000) throw new Error('That date has already passed.');
+    const S = db.season, day0 = firstDay(Math.max(now, at)), slot = new Date(day0); slot.setHours(hh, mm, 0, 0);
+    if (!S) throw new Error('There is no season to schedule.');
+    if (!S.champion) {
+      if (S.games.some(g => g.result || (g.airStart != null && g.airStart <= now))) throw new Error('This season has already started, so its start date can no longer change. Use "Start new season" to archive it and begin another.');
+      S.day0 = day0;
+      reschedule();
+      return { ok: true, firstGame: slot.getTime(), paused: !!db.settings.paused };
+    }
+    if (!db.nextSeason) throw new Error('The next season is not set to start automatically. Use "Start new season" and choose its first game.');
+    db.nextSeason = { firstGame: slot.getTime(), createAt: Math.min(db.nextSeason.createAt, slot.getTime() - 5 * 60000) };
+    touch();
+    return { ok: true, firstGame: slot.getTime(), pending: true };
+  },
   // Wipe every season, all history and roster changes; start over at Season 1. Settings and password are kept.
   stadiums: b => {
     const clean = (x, n) => String(x == null ? '' : x).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
@@ -503,34 +608,34 @@ const server = http.createServer(async (req, res) => {
   try {
     if (p === '/api/v1' || p.startsWith('/api/v1/')) return publicApi.handle(req, res, p.slice('/api/v1'.length), url.searchParams);
     if (p === '/api/state' && req.method === 'GET') {
-      const since = +url.searchParams.get('rev');
-      if (since && since === db.rev) return send(res, 200, { rev: db.rev, now: Date.now(), unchanged: true });
-      return send(res, 200, publicState());
+      const since = +url.searchParams.get('rev'), now = Date.now();
+      if (since && since === db.rev) return send(res, 200, { rev: db.rev, now, unchanged: true });
+      // the full state is the same for every viewer until something changes, so build and compress it once
+      const sc = stateBody();
+      return sendJSON(req, res, sc.json, { now, key: 'state|' + sc.rev + '|' + sc.at });
     }
     if (p === '/api/logos' && req.method === 'GET') return send(res, 200, findLogos());
-    if (p === '/api/history' && req.method === 'GET') return send(res, 200, { history: db.history.map(h => Object.assign({}, h, { rosters: undefined, stats: undefined, offseason: undefined })) });
+    if (p === '/api/history' && req.method === 'GET') return sendJSON(req, res, { history: db.history.map(h => Object.assign({}, h, { rosters: undefined, stats: undefined, offseason: undefined })) });
     const hm = p.match(/^\/api\/history\/(\d+)$/);
-    if (hm && req.method === 'GET') { const h = db.history.find(x => x.number === +hm[1]); return h ? send(res, 200, h) : send(res, 404, { error: 'No such season' }); }
+    if (hm && req.method === 'GET') {
+      const h = db.history.find(x => x.number === +hm[1]);
+      // an archived season never changes, so the browser can keep it and just ask "still the same?"
+      return h ? sendJSON(req, res, h, { etag: 'W/"s' + h.number + '-' + h.endedAt + '"', key: 'hist|' + h.number + '|' + h.endedAt }) : send(res, 404, { error: 'No such season' });
+    }
     if (p.startsWith('/api/admin/') && req.method === 'POST') {
       const ip = req.socket.remoteAddress || '?';
       if (rateLimited(ip)) return send(res, 429, { error: 'Too many wrong passwords. Try again in a minute.' });
       if (!checkPassword(req.headers['x-admin-key'])) { noteFail(ip); return send(res, 401, { error: 'Wrong admin password.' }); }
       const action = p.slice('/api/admin/'.length);
       if (!Object.prototype.hasOwnProperty.call(admin, action)) return send(res, 404, { error: 'Unknown action' });
-      const body = await readBody(req);
+      let body; try { body = await readBody(req); } catch (e) { return send(res, 400, { error: 'The request was not valid JSON (or was too large).' }); }
       try { const out = admin[action](body); save(); return send(res, 200, out); }
       catch (e) { return send(res, 400, { error: e.message }); }
     }
     if (p.startsWith('/api/')) return send(res, 404, { error: 'Not found' });
     // static files
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', 'text/plain');
-    let rel = decodeURIComponent(p === '/' ? '/index.html' : p);
-    const file = path.normalize(path.join(PUB, rel));
-    if (!file.startsWith(PUB + path.sep)) return send(res, 403, 'Forbidden', 'text/plain');
-    fs.readFile(file, (err, data) => {
-      if (err) return send(res, 404, 'Not found', 'text/plain');
-      send(res, 200, data, TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream');
-    });
+    return await serveStatic(req, res, p, url);
   } catch (e) {
     console.error(e);
     send(res, 500, { error: 'Server error' });
@@ -541,4 +646,8 @@ server.listen(PORT, HOST, () => {
   const lan = Object.values(os.networkInterfaces()).flat().filter(a => a && a.family === 'IPv4' && !a.internal).map(a => `http://${a.address}:${PORT}`);
   if (lan.length && HOST !== '127.0.0.1') console.log('Friends on your network can use: ' + lan.join('  '));
   console.log(`Data folder: ${DATA_DIR}`);
+  // build the smaller logo copies in the background so the first visitor doesn't have to wait for them
+  let files = []; try { files = fs.readdirSync(LOGO_DIR).filter(f => /\.png$/i.test(f)); } catch (e) {}
+  const warm = () => { const f = files.shift(); if (!f) return; try { thumbs.get(path.join(LOGO_DIR, f), LOGO_W); } catch (e) {} setTimeout(warm, 100); };
+  setTimeout(warm, 1500);
 });

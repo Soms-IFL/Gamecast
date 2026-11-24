@@ -268,18 +268,29 @@ svg.field{display:block;width:100%;height:auto}
 .intro .fsc small{font-weight:900;font-size:clamp(9px,3cqh,13px);letter-spacing:1px;text-transform:uppercase;opacity:.8}
 .intro .fsc.gold{background:linear-gradient(135deg,#3d2c08,#7a5a14);border-color:#f3d27a;color:#f3d27a}
 /* ---------- fullscreen (theater) */
-.fsbtn{position:absolute;top:8px;right:8px;z-index:3;width:36px;height:36px;border-radius:var(--r-s);border:0;background:rgba(0,0,0,.55);color:#fff;display:grid;place-items:center;cursor:pointer}
+.fsbtn{position:absolute;top:8px;right:8px;z-index:3;width:36px;height:36px;border-radius:var(--r-s);border:0;background:rgba(0,0,0,.55);color:#fff;display:grid;place-items:center;cursor:pointer;transition:opacity .25s}
 .fsbtn:hover{background:rgba(0,0,0,.75)}
 .fsbtn svg{width:18px;height:18px}
-.theater{position:fixed;inset:0;z-index:80;background:#050505;display:flex;align-items:center;justify-content:center;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-.theaterstage{--tw:min(100vw, calc((100vh - 150px) * 2.25), 1900px);width:var(--tw);display:flex;flex-direction:column;background:var(--surface);border-radius:var(--r-s);overflow:hidden}
+.fieldwrap{touch-action:manipulation}
+/* the stage is sized by the fit() routine in app.js (it measures the real screen); these are the fallback before it runs */
+.theater{position:fixed;inset:0;height:100vh;height:100dvh;z-index:80;background:#050505;display:flex;align-items:center;justify-content:center;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);overflow:hidden;overscroll-behavior:contain;touch-action:manipulation}
+.theaterstage{--tw:min(100vw, calc((100vh - 150px) * 2.25));width:var(--tw);max-width:100%;display:flex;flex-direction:column;background:var(--surface);border-radius:var(--r-s);overflow:hidden;flex:none}
+@supports (height:100dvh){ .theaterstage{--tw:min(100vw, calc((100dvh - 150px) * 2.25))} }
 .theaterstage .board{border-bottom:1px solid var(--border)}
-.theaterstage .lastplay{font-size:15px}
-.theater .fsclose{position:fixed;top:10px;left:10px;z-index:82;width:38px;height:38px;border-radius:var(--r-s);border:0;background:rgba(255,255,255,.14);color:#fff;font-size:16px;cursor:pointer}
-@media (max-width: 640px) and (orientation: portrait){ .theaterstage{--tw:100vw;border-radius:0} }
+/* scoreboard and play text scale up on big screens (--tz is set by fit()); the play text keeps a steady two-line height so the field never jumps */
+.theaterstage .board,.theaterstage .lastplay{zoom:var(--tz,1)}
+.theaterstage .lastplay{font-size:15px;min-height:calc(2 * 1.45em + 22px);align-items:center}
+.theaterstage .lastplay:has(#lpTxt:empty){display:flex}
+.theaterstage .lastplay .txt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.theater .fsclose{position:fixed;top:calc(10px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));z-index:82;width:44px;height:44px;border-radius:var(--r-s);border:0;background:rgba(255,255,255,.18);color:#fff;font-size:18px;cursor:pointer;transition:opacity .25s}
+.theater .fsbtn{width:44px;height:44px}
+.theater.idle{cursor:none}
+.theater.idle .fsclose,.theater.idle .fsbtn{opacity:0;pointer-events:none}
+@media (max-width: 640px) and (orientation: portrait){ .theaterstage{border-radius:0} }
 @media (max-height: 480px){
   .theaterstage{--tw:min(100vw, calc((100vh - 96px) * 2.25))}
-  .theaterstage .side{padding:6px 12px}.theaterstage .side .score{font-size:36px}.theaterstage .side .crest{width:34px!important;height:34px!important}
+  .theaterstage .lastplay{min-height:calc(2 * 1.45em + 12px)}
+  .theaterstage .side{padding:6px 12px;gap:8px}.theaterstage .side .mascot{font-size:15px;letter-spacing:0}.theaterstage .side .score{font-size:36px}.theaterstage .side .crest{width:34px!important;height:34px!important}
   .theaterstage .side .city,.theaterstage .side .tos,.theaterstage .side .rec{display:none}
   .theaterstage .mid{padding:4px 12px}.theaterstage .mid .clk{font-size:24px}
   .theaterstage .lastplay{padding:6px 12px;min-height:0;font-size:13px}
@@ -510,7 +521,7 @@ svg.map{display:block;width:100%;height:auto;background:var(--surface-2);border-
 .form label{display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:900;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
 .form input{text-transform:none;font-weight:500;color:var(--text)}
 .form .hint{font-size:12px;color:var(--muted);text-transform:none;letter-spacing:0;font-weight:500}
-input[type=number],input[type=password],input[type=time],input[type=datetime-local]{border:1px solid var(--border);background:var(--surface);padding:8px 10px;border-radius:var(--r-s);min-width:0;color:var(--text);min-height:36px}
+input[type=number],input[type=password],input[type=time],input[type=date],input[type=datetime-local]{border:1px solid var(--border);background:var(--surface);padding:8px 10px;border-radius:var(--r-s);min-width:0;color:var(--text);min-height:36px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;padding:14px 16px;font-size:13px}
 .kv span:nth-child(odd){color:var(--muted);font-weight:800}
 .msg{font-size:13px;font-weight:700}
