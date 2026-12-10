@@ -174,6 +174,7 @@ The Bowl also gets a short pregame break after the semifinals on finals day. Whi
   - **Kickoff intro:** every game opens with a team-versus-team intro.
 - **Season:** IFL West and IFL East standings, the playoff picture, the schedule with air times, results and league leaders. Any finished game can be **replayed** at your own pace (1×–10×).
 - **History:** champions, all-time standings, league records, and every past season's standings, leaders and results, all replayable.
+- **Retired:** every player who has left the league, grouped by the season they left, their team or their position, with filters and a name search. Click a player for their season-by-season career, ratings and IFL Bowl titles.
 - **Exhibition** (top of the Live tab): play any matchup on your own screen. It's not saved and doesn't affect the league.
 
 ## Public API

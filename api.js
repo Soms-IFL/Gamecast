@@ -165,7 +165,7 @@ module.exports = function createApi(ctx) {
 
   route(/^$/, () => ({
     name: 'IFL Gamecast API', version: 1, docs: 'See API.md in the project, or request the links below.',
-    endpoints: ['status', 'teams', 'teams/{id}', 'standings', 'games', 'games/live', 'games/{id}', 'games/{id}/plays', 'games/live/stream', 'games/{id}/stream', 'players/{id}', 'leaders', 'seasons', 'seasons/{n}'].map(e => '/api/v1/' + e),
+    endpoints: ['status', 'teams', 'teams/{id}', 'standings', 'games', 'games/live', 'games/{id}', 'games/{id}/plays', 'games/live/stream', 'games/{id}/stream', 'players/former', 'players/{id}', 'leaders', 'seasons', 'seasons/{n}'].map(e => '/api/v1/' + e),
     notes: 'Read-only. Add ?season=N to most endpoints to look at an archived season. Times are ISO-8601 UTC plus epoch ms. Nothing is revealed before it has aired.',
   }));
 
@@ -292,8 +292,103 @@ module.exports = function createApi(ctx) {
     return { game: g.gid, season: se.number, status, total: upto, since, next: since + plays.length, plays };
   });
 
+  // ------------------------------------------------------------ careers
+  // Rebuilt from every season's rosters and stats (player ids are never reused), plus the retirements each
+  // offseason report records. A player is "active" on a current roster, "retired" if an offseason recorded it,
+  // and "former" if they are simply no longer in the league (for example a team that left).
+  let careerCache = null;
+  function careers() {
+    const db = getDb(), key = db.rev + '|' + db.history.length;
+    if (careerCache && careerCache.key === key) return careerCache;
+    const seasons = db.history.slice().reverse().concat(db.season ? [db.season] : []);
+    const idx = new Map();
+    for (const s of seasons) {
+      const stats = s.stats || {};
+      for (const [tid, list] of Object.entries(s.rosters || {})) {
+        for (const p of list) {
+          if (p.filler) continue;
+          let e = idx.get(p.id);
+          if (!e) idx.set(p.id, e = { id: p.id, seasons: [], draft: null, retired: null });
+          Object.assign(e, { name: p.name, short: p.short, pos: p.pos });
+          if (p.draft) e.draft = p.draft;
+          e.seasons.push({ season: s.number, team: tid, rating: p.r, age: p.age, number: p.num, stats: stats[p.id] || null, champion: s.champion === tid });
+        }
+      }
+      for (const r of (s.offseason && s.offseason.retired) || []) {
+        let e = idx.get(r.id);
+        if (!e) idx.set(r.id, e = { id: r.id, name: r.name, short: r.name, pos: r.pos, seasons: [], draft: null });
+        e.retired = { afterSeason: s.number - 1, team: r.team, age: r.age, rating: r.r, yearsPro: r.yrs };
+      }
+    }
+    const active = new Set();
+    if (db.season) for (const list of Object.values(db.season.rosters || {})) for (const p of list) active.add(p.id);
+    for (const e of idx.values()) e.status = active.has(e.id) ? 'active' : e.retired ? 'retired' : 'former';
+    careerCache = { key, idx, firstSeason: seasons.length ? seasons[0].number : 1 };
+    return careerCache;
+  }
+  function careerTotals(e) {
+    const t = {};
+    for (const s of e.seasons) for (const k in s.stats || {}) { const v = s.stats[k]; t[k] = /lng$/.test(k) ? Math.max(t[k] || 0, v) : (t[k] || 0) + v; }
+    return t;
+  }
+  function careerLine(pos, t) { // one readable line of the stats that matter for the position
+    const v = k => Math.round((t[k] || 0) * 10) / 10, n = k => v(k).toLocaleString('en-US');
+    if (pos === 'OL') return 'Offensive line (no individual stats are kept)';
+    if (!t.gp) return 'No recorded stats';
+    if (pos === 'QB') return `${n('py')} pass yds, ${n('ptd')} TD, ${n('pint')} INT`;
+    if (pos === 'RB') return `${n('ry')} rush yds, ${n('rtd')} TD`;
+    if (pos === 'WR' || pos === 'TE') return `${n('rec')} catches, ${n('recy')} yds, ${n('rectd')} TD`;
+    if (pos === 'DL' || pos === 'LB') return `${n('tk')} tackles, ${n('sacks')} sacks`;
+    if (pos === 'CB' || pos === 'S') return `${n('tk')} tackles, ${n('ints')} INT`;
+    if (pos === 'K') return `${n('fgm')}/${n('fga')} FG, ${n('xpm')} XP`;
+    if (pos === 'P') return `${n('pn')} punts, ${t.pn ? Math.round(10 * t.pny / t.pn) / 10 : 0} avg`;
+    return `${n('gp')} games`;
+  }
+  function careerOut(e, cc, detail) {
+    const last = e.seasons[e.seasons.length - 1], first = e.seasons[0];
+    const peak = e.seasons.reduce((b, s) => (!b || s.rating > b.rating ? s : b), null);
+    const teams = []; for (const s of e.seasons) if (!teams.includes(s.team)) teams.push(s.team);
+    const lastTeam = e.retired ? e.retired.team : last ? last.team : null;
+    const totals = careerTotals(e);
+    const out = {
+      id: e.id, name: e.name, short: e.short, position: e.pos, status: e.status,
+      team: lastTeam ? teamRef(lastTeam) : null, teams: teams.map(teamRef),
+      seasons: e.seasons.length, firstSeason: first ? first.season : null, lastSeason: last ? last.season : null,
+      retired: e.retired ? { afterSeason: e.retired.afterSeason, age: e.retired.age, finalRating: e.retired.rating, yearsPro: e.retired.yearsPro } : null,
+      peakRating: peak ? peak.rating : null, peakSeason: peak ? peak.season : null,
+      origin: e.draft ? { type: 'draft', season: e.draft.season, round: e.draft.round, pick: e.draft.pick } : first && first.season === cc.firstSeason ? { type: 'original' } : { type: 'expansion' },
+      championships: e.seasons.filter(s => s.champion).map(s => s.season),
+      gamesPlayed: totals.gp || 0, summary: careerLine(e.pos, totals), careerStats: totals,
+    };
+    if (detail) out.bySeason = e.seasons.map(s => ({ season: s.season, team: teamRef(s.team), rating: s.rating, age: s.age, number: s.number, champion: s.champion, stats: s.stats }));
+    return out;
+  }
+
+  // Retired and former players, newest retirements first. Filter with status, team, position, season (retired after).
+  route(/^players\/former$/, q => {
+    const cc = careers(), status = q.get('status') || 'all', team = (q.get('team') || '').toUpperCase(), pos = (q.get('position') || '').toUpperCase();
+    const sraw = q.get('season'), season = sraw ? int(sraw, 0, 0, 1e6) : null, sort = q.get('sort') || 'recent';
+    if (!['all', 'retired', 'former'].includes(status)) throw bad('status must be retired, former or all.');
+    if (!['recent', 'name', 'peak', 'seasons'].includes(sort)) throw bad('sort must be recent, name, peak or seasons.');
+    const limit = int(q.get('limit'), 100, 1, 2000), offset = int(q.get('offset'), 0, 0, 1e6);
+    const gone = [...cc.idx.values()].filter(e => e.status !== 'active');
+    const all = gone.map(e => careerOut(e, cc));
+    const lastTeamOf = p => (p.team ? p.team.id : '');
+    const whenGone = p => (p.retired ? p.retired.afterSeason : p.lastSeason || 0);
+    let list = all.filter(p => (status === 'all' || p.status === status) && (!team || lastTeamOf(p) === team || p.teams.some(t => t.id === team)) && (!pos || p.position === pos) && (season == null || whenGone(p) === season));
+    const cmp = { recent: (a, b) => whenGone(b) - whenGone(a) || (b.peakRating || 0) - (a.peakRating || 0), name: (a, b) => a.name.localeCompare(b.name), peak: (a, b) => (b.peakRating || 0) - (a.peakRating || 0), seasons: (a, b) => b.seasons - a.seasons || (b.peakRating || 0) - (a.peakRating || 0) }[sort];
+    list.sort((a, b) => cmp(a, b) || (a.id < b.id ? -1 : 1));
+    const count = (arr, f) => arr.reduce((m, p) => { const k = f(p); if (k != null && k !== '') m[k] = (m[k] || 0) + 1; return m; }, {});
+    return {
+      total: list.length, offset, limit,
+      categories: { status: count(all, p => p.status), byLastSeason: count(all, whenGone), byTeam: count(all, lastTeamOf), byPosition: count(all, p => p.position) },
+      players: list.slice(offset, offset + limit),
+    };
+  });
+
   route(/^players\/([A-Za-z0-9_-]+)$/, (q, now, m) => {
-    const se = seasonOf(q), id = m[1].toUpperCase();
+    const se = seasonOf(q), id = m[1].toUpperCase(), cc = careers();
+    const career = [...cc.idx.values()].find(e => e.id.toUpperCase() === id);
     for (const tid of se.teams) {
       const p = (se.rosters[tid] || []).find(x => x.id.toUpperCase() === id);
       if (!p) continue;
@@ -302,8 +397,11 @@ module.exports = function createApi(ctx) {
         season: se.number, team: teamRef(tid), rating: p.r, age: p.age, yearsPro: p.yrs,
         injury: inj ? { part: inj.part, gamesLeft: inj.left >= 999 ? null : inj.left, seasonEnding: inj.left >= 999, since: inj.gid } : null,
         seasonStats: se.stats[p.id] ? statLine(se.stats[p.id]) : null,
+        career: career ? careerOut(career, cc, true) : null,
       });
     }
+    // not on that season's roster: without ?season, fall back to the player's career (retired or former players)
+    if (career && !q.get('season')) return careerOut(career, cc, true);
     throw notFound('No player "' + m[1] + '" in season ' + se.number + '.');
   });
 

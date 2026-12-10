@@ -23,7 +23,8 @@ A public, read-only JSON API for the league. It runs inside the normal server, s
 | `GET /api/v1/games/{id}` | One game (`W1G1`, `P-SF1`, `P-SF2`, `P-F` for the IFL Bowl). Content depends on its status, see below. |
 | `GET /api/v1/games/{id}/plays` | Play-by-play, oldest first. Supports polling with `?since=`. |
 | `GET /api/v1/games/live/stream`, `GET /api/v1/games/{id}/stream` | Live push stream (Server-Sent Events) of plays, scores and the final. See [Live streams](#live-streams-server-sent-events). |
-| `GET /api/v1/players/{id}` | One player (`MIS-QB1`): team, rating, age, injury, season stats. |
+| `GET /api/v1/players/{id}` | One player (`MIS-QB1`): team, rating, age, injury, season stats, and `career` (every season, totals, championships). Works for retired players too. |
+| `GET /api/v1/players/former` | Retired and former players with their whole careers. See below. |
 | `GET /api/v1/leaders` | Season stat leaders. |
 | `GET /api/v1/seasons` | Every season with its champion and runner-up. |
 | `GET /api/v1/seasons/{n}` | One season: teams, standings, playoffs, the IFL Bowl. |
@@ -88,6 +89,21 @@ Streams always follow the current season. The same no-spoiler rule applies as ev
 **Resuming.** Every `play` has an id like `W1G1:17` (game and play number). A browser's `EventSource` reconnects by itself and sends it back as `Last-Event-ID`, so any plays missed during the drop are replayed. Other clients can pass `?since=W1G1:17`, or a bare `?since=17` on a per-game stream. A fresh connection with neither starts from right now.
 
 **Limits.** At most 5 open streams per IP and 1000 in total, with `429` beyond that (`IFL_API_STREAMS` changes the per-IP number, `0` for no limit). The server sends a `: ping` comment every 15 seconds to keep the connection alive through proxies. It sets `X-Accel-Buffering: no` so nginx streams it without extra configuration.
+
+### `/players/former`
+
+Everyone who has left the league, rebuilt from the season archives. A player is `retired` when an offseason recorded the retirement, and `former` when they are simply no longer on any roster. Today players only leave by retiring.
+
+| Parameter | Meaning |
+|---|---|
+| `status` | `retired`, `former` or `all` (default). |
+| `team` | Team id. Matches the last team or any team they played for. |
+| `position` | `QB`, `RB`, `WR`, `TE`, `OL`, `DL`, `LB`, `CB`, `S`, `K` or `P`. |
+| `season` | Only players whose last season was this one. |
+| `sort` | `recent` (default), `name`, `peak` or `seasons`. |
+| `limit`, `offset` | Paging. `limit` defaults to 100, maximum 2000. |
+
+Each player has `status`, `team` (last team), `teams`, `seasons`, `firstSeason`, `lastSeason`, `retired` (`afterSeason`, `age`, `finalRating`, `yearsPro`), `peakRating`, `peakSeason`, `origin` (`original`, `expansion`, or `draft` with season, round and pick), `championships` (season numbers), `gamesPlayed`, `summary` (one readable career line) and `careerStats` (totals). The reply also has `categories` with counts by status, last season, team and position. Offensive linemen have no individual stats, so their totals are empty.
 
 ### `/leaders`
 

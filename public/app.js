@@ -108,6 +108,38 @@ async function seasonRosters(n) { try { return (await seasonDetail(n)).rosters |
 function seasonGames() { return NET.state && NET.state.season ? NET.state.season.games : []; }
 function liveGame() { const n = serverNow(); return seasonGames().find(g => g.airStart != null && g.airStart <= n && n < g.airStart + g.dur) || null; }
 function nextGame() { const n = serverNow(); return seasonGames().filter(g => g.airStart != null && g.airStart > n && !g.result).sort((a, b) => a.airStart - b.airStart)[0] || null; }
+// What the broadcast has shown so far for a game on air: { score: [home, away], qtr, n, over }.
+// Worked out from the game's own deterministic simulation and the broadcast clock, with the same rule the player uses
+// (a play counts once it has finished airing), so the Home page, ticker and scoreboards never depend on whether the
+// Gamecast player happens to have caught up yet.
+const liveSims = new Map();
+function liveState(g) {
+  if (!g || g.airStart == null) return null;
+  const key = g.gid + '|' + g.seed + '|' + (g.out || []).join(',') + '|' + (g.venue ? g.venue.host + g.venue.town : '');
+  let s = liveSims.get(key);
+  if (!s) {
+    const sim = IFL.simulateGame(g.home, g.away, g.seed, { playoff: !!g.playoff, rosters: curRosters(), out: g.out || [], venue: g.venue || undefined });
+    s = { sim, tl: IFL.timeline(sim.events, IFL.stageOf(g)) };
+    liveSims.set(key, s); if (liveSims.size > 6) liveSims.delete(liveSims.keys().next().value);
+  }
+  const el = serverNow() - g.airStart, tl = s.tl;
+  let n = 0; while (n < tl.length && tl[n].start + tl[n].pre + tl[n].act <= el) n++;
+  const ev = n ? s.sim.events[n - 1] : null;
+  return { score: ev ? ev.post.score.slice() : [0, 0], qtr: ev ? ev.post.qtr : 1, n, over: n >= tl.length };
+}
+const liveQText = (ls, long) => !ls || !ls.n ? (long ? 'Kickoff' : '') : ls.over ? 'Final' : long ? (ls.qtr <= 4 ? qLabel(ls.qtr) + ' Quarter' : 'Overtime') : qLabel(ls.qtr);
+// Keep every live score on the page current (hero, scoreboards): elements carry data-live="gid" data-side="0|1",
+// or data-liveq="gid" (data-long for "3rd Quarter" instead of "3rd").
+function patchLiveScores() {
+  const els = document.querySelectorAll('[data-live],[data-liveq]'); if (!els.length) return;
+  const memo = {}, games = seasonGames();
+  const st = gid => (gid in memo ? memo[gid] : (memo[gid] = liveState(games.find(x => x.gid === gid))));
+  els.forEach(e => {
+    const ls = st(e.dataset.live || e.dataset.liveq); if (!ls) return;
+    const v = e.dataset.live ? String(ls.score[+e.dataset.side]) : liveQText(ls, 'long' in e.dataset);
+    if (e.textContent !== v) e.textContent = v;
+  });
+}
 function lastFinished() { const n = serverNow(); return seasonGames().filter(g => g.airStart != null && g.airStart + g.dur <= n).sort((a, b) => b.airStart - a.airStart)[0] || null; }
 function gameLabel(g) { return g.label ? g.label : 'Week ' + g.week; }
 
@@ -121,6 +153,7 @@ function showView(v) {
   if (v === 'home') renderHome();
   if (v === 'season') renderSeason();
   if (v === 'history') renderHistory();
+  if (v === 'former') renderFormer();
   if (v === 'teams') renderTeams();
   if (v === 'map') renderMap();
   if (v === 'admin') renderAdmin();
@@ -313,6 +346,7 @@ function loadPlayer(o) {
   $('#log').innerHTML = ''; $('#logCount').textContent = ''; pbpOpen.clear();
   $('#lpSit').textContent = ''; $('#lpTxt').innerHTML = o.mode === 'live' ? '' : 'Press <b>Play</b> to kick off.';
   ['#banner', '#gLow', '#gFd', '#gTag'].forEach(id => $(id).classList.remove('show'));
+  clearCountdown(); // a countdown left over from the previous player would otherwise stay on screen all game
   $('#overlay').innerHTML = ''; P.ov = null;
   P.wp = [{ t: 0, p: IFL.winProb(game), ev: null }];
   P.drivesSeen = 0;
@@ -349,7 +383,7 @@ function frame() {
     if (left > PRE || waiting) pregame(left); else preroll(left);
     P.anim = raf(frame); return;
   }
-  if (P.cd && !P.kicked) { P.kicked = true; kickoffFlash(); }
+  if (!P.kicked) { P.kicked = true; if (P.cd && t < 1500) kickoffFlash(); else clearCountdown(); } // flash only if we were counting down just now
   let completed = 0;
   while (P.idx < P.N) {
     const sg = P.tl[P.idx], endAct = sg.start + sg.pre + sg.act;
@@ -780,6 +814,7 @@ function preroll(left) {
     }
   }
 }
+function clearCountdown() { const c = $('#cdown'); clearTimeout(c._t); c.className = 'cdown'; c.innerHTML = ''; }
 function kickoffFlash() {
   const c = $('#cdown');
   c.className = 'cdown'; void c.offsetWidth;
@@ -1043,9 +1078,9 @@ function renderTicker() {
     const onAir = g.airStart != null && g.airStart <= n && n < g.airStart + g.dur;
     let sc = null, st;
     if (onAir) {
-      const live = P && P.o.mode === 'live' && P.o.gid === g.gid && game && game.events.length ? game : null;
-      sc = live ? [live.score[0], live.score[1]] : null;
-      st = `<div class="st live">Live${live && !live.over ? ' · ' + qLabel(live.qtr) : ''}</div>`;
+      const ls = liveState(g);
+      sc = ls ? ls.score : null;
+      st = `<div class="st live">Live${ls && ls.n && !ls.over ? ' · ' + qLabel(ls.qtr) : ''}</div>`;
     } else if (g.result) { sc = g.result.score; st = `<div class="st">Final${g.result.ot ? '/OT' : ''}</div>`; }
     else st = `<div class="st">${g.airStart ? fmtWhen(g.airStart).replace('Today ', '').replace('Tomorrow', 'Tmrw') : 'TBD'}</div>`;
     const done = g.result && !onAir;
@@ -1106,7 +1141,7 @@ $('#btnSimEnd').onclick = () => {
   P.vt = Math.max(P.vt, last.start + last.pre + last.act);
   P.introDone = true; P.kicked = true;
   const ib = $('#intro'); clearTimeout(ib._t); ib.className = 'intro'; ib.innerHTML = '';
-  const cd = $('#cdown'); cd.className = 'cdown'; cd.innerHTML = '';
+  clearCountdown();
   if (P.ov === 'pre') setOverlay(null);
   P.paused = false; updateButtons();
 };
@@ -1393,13 +1428,14 @@ function gameRow(g, n, seasonNo, histMode) {
   const onAir = !histMode && g.airStart != null && g.airStart <= n && n < g.airStart + g.dur;
   const played = !!r && !onAir;
   const showRec = !histMode && !g.playoff;
-  const line = (t, sc, win) => `<div class="ln ${played ? (win ? 'w' : 'lose') : ''}">${crest(t, 30)}<div style="min-width:0"><div class="n">${esc(t.full)}</div>${showRec ? `<div class="r">${recStr(recordOf(t.id))}</div>` : ''}</div><b>${played ? sc : ''}</b></div>`;
+  const ls = onAir ? liveState(g) : null; // live score as aired so far, kept current by patchLiveScores
+  const line = (t, sc, win, side) => `<div class="ln ${played ? (win ? 'w' : 'lose') : ''}">${crest(t, 30)}<div style="min-width:0"><div class="n">${esc(t.full)}</div>${showRec ? `<div class="r">${recStr(recordOf(t.id))}</div>` : ''}</div>${ls ? `<b data-live="${g.gid}" data-side="${side}">${ls.score[side]}</b>` : `<b>${played ? sc : ''}</b>`}</div>`;
   const row = el('div', { class: 'gm' + (onAir ? ' onair' : '') });
   let tag;
-  if (onAir) tag = '<span class="pill live">Live</span> On air now';
+  if (onAir) tag = `<span class="pill live">Live</span> <span data-liveq="${g.gid}" data-long>${liveQText(ls, true)}</span>`;
   else if (played) tag = '<span class="pill final">Final' + (r.ot ? '/OT' : '') + '</span>' + (r.instant ? 'Simmed' : g.airStart ? fmtWhen(g.airStart) : '');
   else tag = g.airStart ? fmtWhen(g.airStart) + ' · ' + esc(venueText(g.venue, H)) : 'Not scheduled yet' + (NET.state && NET.state.settings.paused ? ' (paused)' : '');
-  row.innerHTML = `<div style="min-width:0">${g.label ? `<div class="tag" style="color:var(--text);margin-bottom:2px">${g.label}</div>` : ''}${line(A, played && r.score[1], played && r.score[1] > r.score[0])}${line(H, played && r.score[0], played && r.score[0] > r.score[1])}<div class="tag" style="margin-top:4px">${tag}</div></div>`;
+  row.innerHTML = `<div style="min-width:0">${g.label ? `<div class="tag" style="color:var(--text);margin-bottom:2px">${g.label}</div>` : ''}${line(A, played && r.score[1], played && r.score[1] > r.score[0], 1)}${line(H, played && r.score[0], played && r.score[0] > r.score[1], 0)}<div class="tag" style="margin-top:4px">${tag}</div></div>`;
   const act = el('div', { class: 'act' });
   if (onAir) {
     const b = el('button', { class: 'btn primary' }, 'Watch Live');
@@ -1486,11 +1522,11 @@ function renderHome() {
   let hero = '';
   if (f) {
     const g = f.g, A = teamById(g.away), H = teamById(g.home), bowl = g.gid === 'P-F';
-    const liveSim = f.kind === 'live' && P && P.o.mode === 'live' && P.o.gid === g.gid && game ? game : null;
-    const sc = f.kind === 'final' ? [g.result.score[0], g.result.score[1]] : liveSim ? liveSim.score : null;
-    const status = f.kind === 'live' ? `<span class="pill live">Live</span>${liveSim && liveSim.events.length ? ' ' + qLabel(liveSim.qtr) + ' Quarter' : ''}` : f.kind === 'next' ? `<span class="pill next">Up next</span> ${fmtWhen(g.airStart)} · kickoff in ${fmtIn(g.airStart - n)}` : '<span class="pill final">Final</span>';
+    const ls = f.kind === 'live' ? liveState(g) : null; // the score as aired so far (patched every second by patchLiveScores)
+    const sc = f.kind === 'final' ? [g.result.score[0], g.result.score[1]] : ls ? ls.score : null;
+    const status = f.kind === 'live' ? `<span class="pill live">Live</span> <span data-liveq="${g.gid}" data-long>${liveQText(ls, true)}</span>` : f.kind === 'next' ? `<span class="pill next">Up next</span> ${fmtWhen(g.airStart)} · kickoff in ${fmtIn(g.airStart - n)}` : '<span class="pill final">Final</span>';
     const p = IFL.pregameWinProb(g.home, g.away, { rosters: S.rosters, out: g.out || [], playoff: !!g.playoff, venue: g.venue || undefined });
-    const side = (t, score, right) => `<div class="hs${right ? ' r' : ''}">${crest(t, 76)}<div><div class="hc">${esc(t.city)}</div><div class="hn">${esc(t.name)}</div><div class="hr">${g.playoff ? '' : recStr(recordOf(t.id))}</div></div>${score != null ? `<div class="hsc">${score}</div>` : ''}</div>`;
+    const side = (t, score, right) => `<div class="hs${right ? ' r' : ''}">${crest(t, 76)}<div><div class="hc">${esc(t.city)}</div><div class="hn">${esc(t.name)}</div><div class="hr">${g.playoff ? '' : recStr(recordOf(t.id))}</div></div>${score != null ? `<div class="hsc"${ls ? ` data-live="${g.gid}" data-side="${right ? 0 : 1}"` : ''}>${score}</div>` : ''}</div>`;
     hero = `<div class="card herocard${bowl ? ' bowl' : g.playoff ? ' po' : ''}">
       <div class="hhd">${bowl ? TROPHY + '<b>The IFL Bowl</b>' : g.playoff ? '<b>IFL Playoffs · Semifinal</b>' : `<b>Season ${S.number} · Week ${g.week}</b>`}<span>${status}</span></div>
       <div class="hbody">${side(A, sc ? sc[1] : null)}<div class="hvs">${sc ? '–' : '@'}</div>${side(H, sc ? sc[0] : null, true)}</div>
@@ -1763,6 +1799,115 @@ function renderMap() {
   $('#matrix').innerHTML = `<tr><th></th>${T.map(t => `<th>${t.abbr}</th>`).join('')}</tr>` + T.map(a => `<tr><td class="l">${sw(a)} ${esc(a.city)}</td>${T.map(b => `<td class="${mapSel && (a.id === mapSel || b.id === mapSel) && a.id !== b.id ? 'hi' : ''}">${a.id === b.id ? '—' : IFL.travelDist(a, b).toLocaleString()}</td>`).join('')}</tr>`).join('');
 }
 
+// ---------------------------------------------------------------- RETIRED & FORMER PLAYERS
+// Data comes from the public API (/api/v1/players/former), which rebuilds every career from the season archives.
+const POS_ORDER = ['QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K', 'P'];
+const FUI = { group: 'season', status: 'all', team: '', pos: '', q: '' };
+let formerData = null, formerKey = '', formerLoading = false;
+const formerOpen = new Set(), formerDetail = {};
+function careerLineJS(pos, t) { // mirrors careerLine() in api.js, for one season's stats
+  t = t || {}; const n = k => (Math.round((t[k] || 0) * 10) / 10).toLocaleString();
+  if (pos === 'OL') return 'Offensive line (no individual stats are kept)';
+  if (!t.gp) return 'No recorded stats';
+  if (pos === 'QB') return `${n('py')} pass yds, ${n('ptd')} TD, ${n('pint')} INT`;
+  if (pos === 'RB') return `${n('ry')} rush yds, ${n('rtd')} TD`;
+  if (pos === 'WR' || pos === 'TE') return `${n('rec')} catches, ${n('recy')} yds, ${n('rectd')} TD`;
+  if (pos === 'DL' || pos === 'LB') return `${n('tk')} tackles, ${n('sacks')} sacks`;
+  if (pos === 'CB' || pos === 'S') return `${n('tk')} tackles, ${n('ints')} INT`;
+  if (pos === 'K') return `${n('fgm')}/${n('fga')} FG, ${n('xpm')} XP`;
+  if (pos === 'P') return `${n('pn')} punts, ${t.pn ? Math.round(10 * t.pny / t.pn) / 10 : 0} avg`;
+  return `${n('gp')} games`;
+}
+async function renderFormer() {
+  const body = $('#formerBody');
+  if (!NET.online || !NET.state) { body.innerHTML = offlineNote(); return; }
+  // players only leave the league between seasons, so refetch only when a season starts or is archived
+  const key = (NET.state.season ? NET.state.season.number : 0) + '|' + (NET.state.historyIndex || []).length;
+  if (!formerData || formerKey !== key) {
+    if (formerLoading) return;
+    formerLoading = true;
+    if (!formerData) body.innerHTML = '<div class="card"><div class="empty">Loading former players…</div></div>';
+    try {
+      const r = await fetch('/api/v1/players/former?limit=2000', { cache: 'no-store' });
+      if (!r.ok) throw new Error('bad');
+      formerData = await r.json(); formerKey = key;
+    } catch (e) { formerLoading = false; if (!formerData) body.innerHTML = '<div class="card"><div class="empty">Could not load former players. Try again in a moment.</div></div>'; return; }
+    formerLoading = false;
+  }
+  drawFormer();
+}
+function drawFormer() {
+  const body = $('#formerBody'), D = formerData, all = D.players;
+  if (!all.length) {
+    body.innerHTML = `<div class="card"><div class="empty" style="padding:28px 16px">No players have left the league yet.<br><span style="font-weight:500">Every offseason, older and declining players retire. They are listed here with their whole careers, grouped by season, team or position.</span></div></div>`;
+    return;
+  }
+  const gone = p => (p.retired ? p.retired.afterSeason : p.lastSeason);
+  const q = FUI.q.trim().toLowerCase();
+  const list = all.filter(p => (FUI.status === 'all' || p.status === FUI.status) && (!FUI.pos || p.position === FUI.pos) && (!FUI.team || (p.team && p.team.id === FUI.team) || p.teams.some(t => t.id === FUI.team)) && (!q || p.name.toLowerCase().includes(q)));
+  // categories
+  const groups = new Map();
+  const put = (k, label, p) => { if (!groups.has(k)) groups.set(k, { label, players: [] }); groups.get(k).players.push(p); };
+  for (const p of list) {
+    if (FUI.group === 'season') put(gone(p), `${p.status === 'retired' || list.every(x => x.status === 'retired') ? 'Retired' : 'Left'} after Season ${gone(p)}`, p);
+    else if (FUI.group === 'team') put(p.team ? p.team.id : '?', p.team ? p.team.name : 'Unknown team', p);
+    else put(p.position, p.position, p);
+  }
+  const keys = [...groups.keys()].sort(FUI.group === 'season' ? (a, b) => b - a : FUI.group === 'position' ? (a, b) => POS_ORDER.indexOf(a) - POS_ORDER.indexOf(b) : (a, b) => groups.get(a).label.localeCompare(groups.get(b).label));
+  const cats = D.categories, hasFormer = (cats.status.former || 0) > 0;
+  const teamsIn = Object.keys(cats.byTeam).sort((a, b) => teamById(a).full.localeCompare(teamById(b).full));
+  const seasonsTxt = p => p.firstSeason === p.lastSeason ? `S${p.firstSeason}` : `S${p.firstSeason}–S${p.lastSeason}`;
+  const originTxt = o => !o ? '' : o.type === 'draft' ? `Drafted S${o.season}, round ${o.round} (#${o.pick})` : o.type === 'original' ? 'Original roster' : 'Expansion roster';
+  const row = p => {
+    const t = p.team ? teamById(p.team.id) : null, open = formerOpen.has(p.id);
+    const rings = p.championships.length ? `<span class="ring" title="IFL Bowl champion: Season ${p.championships.join(', ')}">🏆${p.championships.length > 1 ? '×' + p.championships.length : ''}</span>` : '';
+    const left = p.retired ? `Age ${p.retired.age} · rated ${p.retired.finalRating}` : 'No longer in the league';
+    return `<tr class="fp${open ? ' open' : ''}" data-id="${esc(p.id)}">
+      <td class="l"><span class="tcell">${t ? crest(t, 26) : ''}<span><span class="nm">${esc(p.name)}</span><span class="pos">${p.position}</span><div class="sub">${t ? esc(t.name) : ''}${p.teams.length > 1 ? ' · also ' + p.teams.filter(x => !p.team || x.id !== p.team.id).map(x => x.abbr).join(', ') : ''}</div></span></span></td>
+      <td>${seasonsTxt(p)}<div class="sub">${p.seasons} season${p.seasons === 1 ? '' : 's'}${p.gamesPlayed ? ' · ' + p.gamesPlayed + ' GP' : ''}</div></td>
+      <td class="o">${p.peakRating ?? '—'}<div class="sub">peak, S${p.peakSeason}</div></td>
+      <td class="car">${esc(p.summary)}</td>
+      <td class="o2">${left}<div class="sub">${originTxt(p.origin)}</div></td>
+      <td>${rings}</td></tr>${open ? `<tr class="fdet"><td colspan="6">${formerDetailHTML(p)}</td></tr>` : ''}`;
+  };
+  const seg = (name, opts) => `<div class="seg" data-seg="${name}">${opts.map(([v, l]) => `<button data-val="${v}" class="${FUI[name] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  body.innerHTML = `
+    <div class="card panel" style="margin-bottom:10px">
+      <div class="fctl">
+        <label><span class="lbl">Group by</span>${seg('group', [['season', 'Season'], ['team', 'Team'], ['position', 'Position']])}</label>
+        ${hasFormer ? `<label><span class="lbl">Show</span>${seg('status', [['all', 'All'], ['retired', 'Retired'], ['former', 'Former']])}</label>` : ''}
+        <label><span class="lbl">Team</span><select id="fTeam"><option value="">All teams</option>${teamsIn.map(id => `<option value="${id}"${FUI.team === id ? ' selected' : ''}>${esc(teamById(id).full)}</option>`).join('')}</select></label>
+        <label><span class="lbl">Position</span><select id="fPos"><option value="">All positions</option>${POS_ORDER.filter(x => cats.byPosition[x]).map(x => `<option${FUI.pos === x ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
+        <label><span class="lbl">Search</span><input type="text" id="fQ" placeholder="Player name" value="${esc(FUI.q)}"></label>
+      </div>
+      <div class="fsum"><span>${all.length} former player${all.length === 1 ? '' : 's'}</span>${Object.entries(cats.status).map(([k, v]) => `<span>${v} ${k}</span>`).join('')}${list.length !== all.length ? `<span>${list.length} shown</span>` : ''}</div>
+    </div>
+    ${keys.length ? keys.map(k => { const g = groups.get(k); g.players.sort((a, b) => (b.peakRating || 0) - (a.peakRating || 0)); return `<div class="card panel" style="margin-bottom:10px"><div class="hd"><h3>${esc(g.label)}</h3><span class="muted" style="font-size:12.5px">${g.players.length} player${g.players.length === 1 ? '' : 's'}</span></div>
+      <div class="tblscroll"><table class="t former"><tr><th>Player</th><th style="text-align:left">Seasons</th><th class="o" style="text-align:left">Rating</th><th style="text-align:left">Career</th><th class="o2" style="text-align:left">When they left</th><th></th></tr>${g.players.map(row).join('')}</table></div></div>`; }).join('')
+      : '<div class="card"><div class="empty">No players match these filters.</div></div>'}`;
+  body.querySelectorAll('[data-seg]').forEach(sg => sg.querySelectorAll('button').forEach(b => b.onclick = () => { FUI[sg.dataset.seg] = b.dataset.val; drawFormer(); }));
+  $('#fTeam').onchange = e => { FUI.team = e.target.value; drawFormer(); };
+  $('#fPos').onchange = e => { FUI.pos = e.target.value; drawFormer(); };
+  $('#fQ').oninput = e => { FUI.q = e.target.value; const pos = e.target.selectionStart; drawFormer(); const i = $('#fQ'); i.focus(); try { i.setSelectionRange(pos, pos); } catch (er) {} };
+  body.querySelectorAll('tr.fp').forEach(tr => tr.onclick = async () => {
+    const id = tr.dataset.id;
+    if (formerOpen.has(id)) { formerOpen.delete(id); drawFormer(); return; }
+    formerOpen.add(id); drawFormer();
+    if (!formerDetail[id]) {
+      try { const r = await fetch('/api/v1/players/' + encodeURIComponent(id)); formerDetail[id] = r.ok ? await r.json() : { error: true }; } catch (e) { formerDetail[id] = { error: true }; }
+      if (view === 'former') drawFormer();
+    }
+  });
+}
+function formerDetailHTML(p) {
+  const d = formerDetail[p.id];
+  if (!d) return '<div class="muted" style="padding:8px 0">Loading career…</div>';
+  if (d.error || !d.bySeason) return '<div class="muted" style="padding:8px 0">Could not load this career.</div>';
+  return `<table class="t" style="margin-top:6px"><tr><th>Season</th><th style="text-align:left">Team</th><th>#</th><th>Age</th><th>Rating</th><th>GP</th><th style="text-align:left">Season line</th></tr>
+    ${d.bySeason.map(s => `<tr><td class="l">S${s.season}${s.champion ? ' <span class="ring">🏆</span>' : ''}</td><td class="l"><span class="tcell">${crest(teamById(s.team.id), 20)} ${esc(s.team.abbr)}</span></td><td>${s.number ?? ''}</td><td>${s.age}</td><td>${s.rating}</td><td>${s.stats ? s.stats.gp || 0 : p.position === 'OL' ? '—' : 0}</td><td class="l" style="white-space:normal">${s.stats || p.position === 'OL' ? esc(careerLineJS(p.position, s.stats)) : '<span class="muted">No recorded stats</span>'}</td></tr>`).join('')}
+    <tr><td class="l"><b>Career</b></td><td></td><td></td><td></td><td><b>${p.peakRating}</b></td><td><b>${p.gamesPlayed}</b></td><td class="l"><b>${esc(p.summary)}</b></td></tr></table>`;
+}
+
 // ---------------------------------------------------------------- ADMIN
 let adminKey = store.get('ifl-admin', true);
 let adminMsg = null;
@@ -1975,13 +2120,14 @@ function onState() {
   if (view === 'season') renderSeason();
   if (view === 'teams') renderTeams();
   if (view === 'history' && !NET.history) renderHistory();
+  if (view === 'former') renderFormer();
   if (view === 'admin' && !document.activeElement.closest('#adminBody')) renderAdmin();
 }
 // once a second: keep the broadcast bar countdown fresh and switch to newly started games
 setInterval(() => {
   if (!NET.online) return;
   syncLive(false);
-  renderBar(); renderTicker(); renderEvBanner();
+  renderBar(); renderTicker(); renderEvBanner(); patchLiveScores();
   if (P && P.o.mode === 'live' && vtime() < -PRE) pregame(-vtime());
 }, 1000);
 setInterval(poll, 10000);
