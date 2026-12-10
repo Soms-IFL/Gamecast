@@ -416,6 +416,7 @@ function remember(key, make) {
 }
 async function serveStatic(req, res, p, url) {
   let rel; try { rel = decodeURIComponent(p === '/' ? '/index.html' : p); } catch (e) { return send(res, 400, 'Bad request', 'text/plain'); }
+  if (rel === '/index.html') return servePage(req, res);
   const file = path.normalize(path.join(PUB, rel));
   if (!file.startsWith(PUB + path.sep)) return send(res, 403, 'Forbidden', 'text/plain');
   let st; try { st = await fs.promises.stat(file); } catch (e) { return send(res, 404, 'Not found', 'text/plain'); }
@@ -426,7 +427,8 @@ async function serveStatic(req, res, p, url) {
   const w = rel.startsWith('/logos/') ? +url.searchParams.get('w') : 0;
   const thumb = w ? thumbs.get(file, w) : null;
   const etag = 'W/"' + st.size.toString(36) + '-' + Math.round(st.mtimeMs).toString(36) + (thumb ? '-w' + w : '') + '"';
-  const versioned = rel.startsWith('/logos/') && url.searchParams.has('v');
+  // versioned URLs never change content: logos (?v=mtime) and the scripts the page links as app.js?v=… / engine.js?v=…
+  const versioned = url.searchParams.has('v') && (rel.startsWith('/logos/') || rel === '/app.js' || rel === '/engine.js');
   const head = {
     'Content-Type': type, 'ETag': etag, 'X-Content-Type-Options': 'nosniff',
     'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : isImage ? 'public, max-age=86400' : 'no-cache',
@@ -444,6 +446,37 @@ async function serveStatic(req, res, p, url) {
   res.writeHead(200, Object.assign({ 'Content-Length': st.size }, head));
   if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+}
+// The page itself, prepared once per change so a visit needs as few round trips as possible:
+//  * the scripts are linked as app.js?v=… / engine.js?v=…, so returning visitors use them straight from cache
+//  * the logo list is written into the page (no /api/logos request) and the league state request starts in <head>,
+//    while the scripts are still downloading, instead of after them
+let pageCache = null;
+async function renderPage() {
+  const names = ['index.html', 'engine.js', 'app.js'];
+  const sts = await Promise.all(names.map(n => fs.promises.stat(path.join(PUB, n))));
+  const logosJson = JSON.stringify(findLogos());
+  const sig = sts.map(s => s.size + '-' + Math.round(s.mtimeMs)).join('|') + '|' + logosJson;
+  if (pageCache && pageCache.sig === sig) return pageCache;
+  const ver = i => Math.round(sts[i].mtimeMs).toString(36) + sts[i].size.toString(36);
+  let html = await fs.promises.readFile(path.join(PUB, 'index.html'), 'utf8');
+  html = html.replace('<script src="engine.js"></script>', `<script src="engine.js?v=${ver(1)}"></script>`)
+    .replace('<script src="app.js"></script>', `<script src="app.js?v=${ver(2)}"></script>`);
+  const boot = '<script>window.IFL_BOOT={t0:Date.now(),logos:' + logosJson.replace(/</g, '\\u003c') +
+    ",state:fetch('/api/state',{cache:'no-store'}).then(function(r){r.t1=Date.now();return r},function(){return null})};</script>";
+  html = html.replace('</title>', '</title>\n' + boot);
+  const buf = Buffer.from(html);
+  pageCache = { sig, buf, etag: 'W/"p-' + crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16) + '"' };
+  return pageCache;
+}
+async function servePage(req, res) {
+  const pg = await renderPage();
+  const head = { 'Content-Type': 'text/html; charset=utf-8', 'ETag': pg.etag, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Vary': 'Accept-Encoding' };
+  if (etagMatches(req.headers['if-none-match'], pg.etag)) { res.writeHead(304, head); return res.end(); }
+  const enc = pickEncoding(req);
+  const body = enc ? await remember('page|' + pg.etag + '|' + enc, () => compress(enc, pg.buf, 9)) : pg.buf;
+  res.writeHead(200, Object.assign(enc ? { 'Content-Encoding': enc } : {}, { 'Content-Length': body.length }, head));
+  res.end(req.method === 'HEAD' ? undefined : body);
 }
 // JSON API replies: compressed when big. `key` lets identical bodies share one compressed copy; `etag` allows a 304.
 async function sendJSON(req, res, body, opt) {

@@ -19,6 +19,7 @@ const teamById = id => T.find(t => t.id === id);
 // Logos come from public/logos (server lists them at /api/logos). Teams without one get a colour badge.
 let LOGOS = {};
 async function loadLogos() {
+  if (window.IFL_BOOT && IFL_BOOT.logos) { LOGOS = IFL_BOOT.logos; return; } // written into the page by the server
   try { const r = await fetch('/api/logos', { cache: 'no-store' }); if (r.ok) { LOGOS = await r.json(); return; } } catch (e) {}
   // opened as a file (no server): probe a few likely names
   const probe = src => new Promise(res => { const i = new Image(); i.onload = () => res(src); i.onerror = () => res(null); i.src = src; });
@@ -27,11 +28,13 @@ async function loadLogos() {
   }));
 }
 // small inline mark: logo if present, else colour square
-const sw = (t, sz) => LOGOS[t.id] ? `<img class="lgi" src="${LOGOS[t.id]}" alt="" style="width:${Math.max(18, sz || 0)}px;height:${Math.max(18, sz || 0)}px">` : `<span class="sw" style="background:${t.colors[0]}${sz ? `;width:${sz}px;height:${sz}px` : ''}"></span>`;
+// Logos are served at three sizes; pick the smallest that stays sharp on a 2x screen (PNG only; other formats are sent as they are)
+const logoSrc = (t, px) => { const u = LOGOS[t.id]; if (!u || !/\.png\?/i.test(u)) return u; return u.replace(/([?&])w=\d+/, '$1w=' + (px <= 48 ? 128 : px <= 110 ? 256 : 384)); };
+const sw = (t, sz) => LOGOS[t.id] ? `<img class="lgi" src="${logoSrc(t, Math.max(18, sz || 0))}" alt="" decoding="async" style="width:${Math.max(18, sz || 0)}px;height:${Math.max(18, sz || 0)}px">` : `<span class="sw" style="background:${t.colors[0]}${sz ? `;width:${sz}px;height:${sz}px` : ''}"></span>`;
 // team crest: logo if present, else rounded badge with the abbreviation
 function crest(t, size) {
   size = size || 40;
-  if (LOGOS[t.id]) return `<span class="crest img" style="width:${size}px;height:${size}px"><img src="${LOGOS[t.id]}" alt="${esc(t.full)}"></span>`;
+  if (LOGOS[t.id]) return `<span class="crest img" style="width:${size}px;height:${size}px"><img src="${logoSrc(t, size)}" alt="${esc(t.full)}" decoding="async"></span>`;
   return `<span class="crest" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.36)}px;background:${t.colors[0]};color:${ink(t.colors[0])};box-shadow:inset 0 -${Math.max(2, Math.round(size / 12))}px 0 ${t.colors[1]}">${t.abbr}</span>`;
 }
 // regular-season record so far in the current season (aired games only)
@@ -84,11 +87,14 @@ const NET = { online: false, state: null, offset: 0, rev: 0, history: null };
 function serverNow() { return Date.now() + NET.offset; }
 async function poll() {
   try {
-    const t0 = Date.now();
-    const r = await fetch('/api/state' + (NET.rev ? '?rev=' + NET.rev : ''), { cache: 'no-store' });
+    // the first state request was already started in the page's <head> (see IFL_BOOT in server.js)
+    const boot = window.IFL_BOOT && IFL_BOOT.state; if (boot) IFL_BOOT.state = null;
+    let t0 = Date.now(), r = boot ? await boot : null, t1;
+    if (r && r.ok) { t0 = IFL_BOOT.t0; t1 = r.t1 || Date.now(); }
+    else { t0 = Date.now(); r = await fetch('/api/state' + (NET.rev ? '?rev=' + NET.rev : ''), { cache: 'no-store' }); }
     if (!r.ok) throw new Error('bad');
     const s = await r.json();
-    const t1 = Date.now();
+    if (!t1) t1 = Date.now();
     // the full state is shared between viewers, so the server clock arrives in a header (the tiny "unchanged" reply carries it in the body)
     NET.offset = (+r.headers.get('X-Server-Now') || s.now) + (t1 - t0) / 2 - t1;
     NET.online = true;
@@ -190,7 +196,7 @@ function drawField(home, away) {
       if (!w) w = t.name.length * 36;
       if (w > avail) { tx.setAttribute('textLength', avail); tx.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
     });
-    if (hasLogo) for (const cy of [62, 471]) s('image', { href: LOGOS[t.id], x: cx - 36, y: cy - 36, width: 72, height: 72, preserveAspectRatio: 'xMidYMid meet', transform: `rotate(${rot} ${cx} ${cy})` }, gr);
+    if (hasLogo) for (const cy of [62, 471]) s('image', { href: logoSrc(t, 100), x: cx - 36, y: cy - 36, width: 72, height: 72, preserveAspectRatio: 'xMidYMid meet', transform: `rotate(${rot} ${cx} ${cy})` }, gr);
   };
   L.fit = [];
   ez(0, home, -90); ez(1100, away, 90);
@@ -245,6 +251,7 @@ function drawField(home, away) {
   const runFit = () => L.fit.forEach(f => f());
   runFit(); requestAnimationFrame(runFit);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(runFit);
+  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', runFit, { once: true }); // fonts now load late, without blocking the page
 }
 function setBall(ax, y, h, ang) {
   const px = X(ax), py = Y(y), sc = 1 + h / 12;
@@ -331,12 +338,13 @@ let game = null; // the incrementally-stepped Game used for live stats
 let followLive = true;
 let localSpeed = store.get('ifl-speed2') || 1;
 
-function loadPlayer(o) {
+function loadPlayer(o, reuse) { // reuse: the previous player of the same game (scrubbing back), so it is not simulated again
   if (P) caf(P.anim);
   const gopts = { playoff: !!o.playoff, rosters: o.rosters || curRosters(), out: o.out || [], venue: o.venue || undefined };
-  const full = IFL.simulateGame(o.home, o.away, o.seed, gopts);
+  const same = reuse && reuse.o === o;
+  const full = same ? reuse.full : IFL.simulateGame(o.home, o.away, o.seed, gopts);
   const stage = IFL.stageOf(o);
-  const tl = IFL.timeline(full.events, stage);
+  const tl = same ? reuse.tl : IFL.timeline(full.events, stage);
   const last = tl[tl.length - 1];
   game = new IFL.Game(o.home, o.away, Object.assign({ seed: o.seed }, gopts));
   P = { o, stage, full, tl, N: full.events.length, total: last.start + last.dur, idx: 0, began: -1, ps: null, flagShown: false, done: false,
@@ -364,7 +372,7 @@ function loadPlayer(o) {
   inact.innerHTML = outBy.some(x => x.length) ? '<b>Inactive (injured):</b> ' + [A, H].map((tm, i) => outBy[i].length ? `${tm.abbr}: ${outBy[i].join(', ')}` : '').filter(Boolean).join(' · ') : '';
   inact.classList.toggle('hide', !outBy.some(x => x.length));
   $('#controls').classList.toggle('hide', o.mode === 'live');
-  updateButtons(); renderBar();
+  updateButtons(); renderBar(); Scrub.setup();
   P.anim = raf(frame);
 }
 function vtime() {
@@ -467,6 +475,7 @@ function completeNext(fresh) {
   }
   P.drivesSeen = game.drives.filter(d => d.result).length;
   P.idx++;
+  if (!P.seeking) Scrub.sync();
 }
 function isFirstDown(ev) {
   const a = ev.pre, b = ev.post;
@@ -720,7 +729,7 @@ function confetti(colors) {
 const Theater = (() => {
   let on = false, slots = [], ro = null, raf = 0, idleT = 0, lock = null, lastTap = null;
   const RATIO = 1200 / 533.3; // the field's shape (its SVG viewBox)
-  const parts = () => [$('#board'), document.querySelector('.fieldcard .fieldwrap'), document.querySelector('.fieldcard .lastplay')];
+  const parts = () => [$('#board'), document.querySelector('.fieldcard .fieldwrap'), document.querySelector('.fieldcard .lastplay'), $('#scrubber')]; // the scrubber only shows for replays
   // Size the stage so the scoreboard, field and play text fill the screen exactly, whatever the screen: measured, not guessed,
   // so it is right with collapsing browser toolbars, notches, tablets in either orientation and TVs.
   function fit() {
@@ -1124,8 +1133,80 @@ function updateButtons() {
   const over = !P || P.done;
   $('#btnPlay').textContent = P && !P.paused && !over ? '⏸ Pause' : '▶ Play';
   $('#btnPlay').disabled = !local || over; $('#btnStep').disabled = !local || over; $('#btnSimEnd').disabled = !local || over;
+  $('#btnPrev').disabled = !local || P.idx === 0;
   if (over) $('#eta').textContent = '';
 }
+
+// ---------------------------------------------------------------- replay scrubber (replays and exhibitions)
+// One step per play. Going forward applies the plays quietly; going back rebuilds the game from kickoff (the game
+// state only moves forward) and then catches up quietly, reusing the same simulation, so it is quick either way.
+const Scrub = (() => {
+  const box = $('#scrubber'), input = $('#scrub'), marks = $('#scrubMarks'), info = $('#scrubInfo');
+  let dragging = false, want = null, rq = 0, hovering = false;
+  const isLocal = () => P && P.o.mode !== 'live';
+  function setup() {
+    box.classList.toggle('hide', !isLocal());
+    if (!isLocal()) return;
+    const evs = P.full.events, N = P.N, pct = i => (i / N * 100).toFixed(3) + '%';
+    let h = '';
+    for (let i = 1; i < N; i++) if (evs[i].pre.qtr > evs[i - 1].pre.qtr) h += `<i class="q" style="left:${pct(i)}"><b>${evs[i].pre.qtr <= 4 ? 'Q' + evs[i].pre.qtr : 'OT'}</b></i>`;
+    evs.forEach((e, i) => { if (e.scoring != null) h += `<i class="s" style="left:${pct(i + 1)};background:${P.full.teams[e.scoring].colors[0]}" title="${esc(e.text)}"></i>`; });
+    marks.innerHTML = h;
+    input.max = N;
+    sync();
+  }
+  function describe(n) { // the situation once n plays have aired
+    const ev = n ? P.full.events[n - 1] : null, st = ev ? ev.post : P.full.events[0].pre, H = P.full.teams[0], A = P.full.teams[1];
+    const when = !ev ? 'Kickoff' : st.over ? 'Final' + (st.qtr >= 5 ? '/OT' : '') : `${st.qtr <= 4 ? qLabel(st.qtr) : 'OT'} ${fmt(st.clock)}`;
+    const next = P.full.events[n];
+    return `<span><b>${when}</b>${next && next.preText ? ' · ' + esc(next.preText) : ''}</span><span>${A.abbr} <b>${st.score[1]}</b> – <b>${st.score[0]}</b> ${H.abbr} · play ${n} of ${P.N}</span>`;
+  }
+  const setPos = n => { input.value = n; input.style.setProperty('--pct', (P.N ? n / P.N * 100 : 0) + '%'); };
+  const paint = (n, preview) => { info.innerHTML = describe(n); info.classList.toggle('preview', !!preview); };
+  function sync() { if (!isLocal() || dragging) return; setPos(P.idx); if (!hovering) paint(P.idx); $('#btnPrev').disabled = P.idx === 0; }
+  function seekTo(n) {
+    if (!isLocal()) return;
+    n = Math.max(0, Math.min(P.N, Math.round(n)));
+    const paused = P.paused, mid = P.began === P.idx && P.idx < P.N; // a play is part-way through its animation
+    if (n < P.idx || (n === P.idx && mid)) loadPlayer(P.o, P); // back: start again from kickoff with the same game
+    P.introDone = true; P.kicked = true; P.seeking = true;
+    const ib = $('#intro'); clearTimeout(ib._t); ib.className = 'intro'; ib.innerHTML = '';
+    clearCountdown(); ['#banner', '#gLow', '#gFd'].forEach(id => $(id).classList.remove('show'));
+    if (P.ov) setOverlay(null);
+    while (P.idx < n) completeNext(false);
+    P.seeking = false;
+    const prev = n ? P.tl[n - 1] : null;
+    P.vt = prev ? prev.start + prev.pre + prev.act : 0; // just after that play, before the next one starts
+    P.wall = performance.now(); P.paused = paused; P.done = false;
+    renderBox(); renderWP(); updateButtons();
+    if (!dragging) sync(); else { setPos(n); paint(n); }
+  }
+  // while dragging, seek at most once per frame (raf() also has a timer fallback for background tabs)
+  const queue = n => { want = n; if (!rq) rq = raf(() => { rq = 0; seekTo(want); }); };
+  const flush = () => { if (rq) { caf(rq); rq = 0; seekTo(want); } };
+  input.addEventListener('pointerdown', () => { dragging = true; hovering = false; });
+  input.addEventListener('input', () => {
+    const n = +input.value; input.style.setProperty('--pct', (n / P.N * 100) + '%'); paint(n);
+    if (dragging) queue(n); else seekTo(n); // keyboard / click: jump right away
+  });
+  const release = () => { if (!dragging && !rq) return; dragging = false; flush(); sync(); };
+  input.addEventListener('change', release); window.addEventListener('pointerup', release);
+  // hovering the track previews where a click would land
+  const track = input.parentNode;
+  track.addEventListener('pointermove', e => {
+    if (!isLocal() || dragging || e.pointerType !== 'mouse') return;
+    const r = input.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left - 8) / Math.max(1, r.width - 16)));
+    hovering = true; paint(Math.round(f * P.N), true);
+  });
+  track.addEventListener('pointerleave', () => { hovering = false; sync(); });
+  return { setup, sync, seekTo };
+})();
+$('#btnPrev').onclick = () => { if (P && P.o.mode !== 'live') Scrub.seekTo(P.idx - 1); }; // back one play: it airs again from there
+// click a play in the play-by-play to jump there (replays and exhibitions)
+$('#log').addEventListener('click', e => {
+  const pl = e.target.closest('.pl[data-n]');
+  if (pl && P && P.o.mode !== 'live') Scrub.seekTo(+pl.dataset.n);
+});
 $('#btnPlay').onclick = () => { if (!P || P.o.mode === 'live') return; vtime(); P.paused = !P.paused; P.wall = performance.now(); updateButtons(); };
 $('#btnStep').onclick = () => {
   if (!P || P.o.mode === 'live' || P.done) return;
@@ -1153,6 +1234,7 @@ document.addEventListener('keydown', e => {
   if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   if (e.code === 'Space' && P && P.o.mode !== 'live') { e.preventDefault(); $('#btnPlay').click(); }
   if (e.code === 'ArrowRight') $('#btnStep').click();
+  if (e.code === 'ArrowLeft' && view === 'game') $('#btnPrev').click();
 });
 function watchLocal(g, mode, label, rosters) {
   followLive = false;
@@ -1255,7 +1337,8 @@ function renderDriveBar() {
     <div class="track" title="Drive progress toward the end zone"><i style="left:${lo}%;width:${Math.max(1.5, hi - lo)}%;background:${t.colors[0]}"></i><i style="left:calc(${nowY}% - 2px);width:4px;background:var(--text)"></i></div>`;
 }
 function renderPBP() {
-  const g = game, box = $('#log');
+  const g = game, box = $('#log'), seekable = !!(P && P.o.mode !== 'live');
+  box.classList.toggle('seekable', seekable);
   const groups = []; let cur = null;
   for (const ev of g.events) {
     if (ev.drv == null) continue;
@@ -1272,7 +1355,7 @@ function renderPBP() {
     const res = d.result || 'In progress';
     const plays = gr.evs.slice().reverse().map(ev => {
       const cls = ev.scoring != null ? 'score' : ev.tags.includes('TO') || ev.tags.includes('DOWNS') ? 'to' : '';
-      return `<div class="pl ${cls}"><div class="t">${qLabel(ev.qtr)} ${fmt(ev.clockStart)}</div><div>${ev.preText ? `<div class="s">${esc(ev.preText)}</div>` : ''}${chipHTML(ev)}${esc(ev.text)}</div></div>`;
+      return `<div class="pl ${cls}" data-n="${ev.id}"${seekable ? ' title="Jump to this play"' : ''}><div class="t">${qLabel(ev.qtr)} ${fmt(ev.clockStart)}</div><div>${ev.preText ? `<div class="s">${esc(ev.preText)}</div>` : ''}${chipHTML(ev)}${esc(ev.text)}</div></div>`;
     }).join('');
     return `<div class="drv${open ? ' open' : ''}" data-i="${gr.i}"><button class="dh">${crest(t, 30)}<div style="min-width:0"><div class="res">${esc(res)}</div><div class="sum">${d.plays} play${d.plays === 1 ? '' : 's'}, ${d.yds} yds, ${fmt(d.top || 0)} · ${qLabel(d.qtr)} ${fmt(d.clock)}</div></div><div class="sc">${lastEv.post.score[1]}–${lastEv.post.score[0]}</div><span class="car">▸</span></button><div class="plays">${plays}</div></div>`;
   }).join('');

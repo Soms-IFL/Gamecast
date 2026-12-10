@@ -165,7 +165,7 @@ module.exports = function createApi(ctx) {
 
   route(/^$/, () => ({
     name: 'IFL Gamecast API', version: 1, docs: 'See API.md in the project, or request the links below.',
-    endpoints: ['status', 'teams', 'teams/{id}', 'standings', 'games', 'games/live', 'games/{id}', 'games/{id}/plays', 'games/live/stream', 'games/{id}/stream', 'players/former', 'players/{id}', 'leaders', 'seasons', 'seasons/{n}'].map(e => '/api/v1/' + e),
+    endpoints: ['status', 'teams', 'teams/{id}', 'standings', 'games', 'games/live', 'games/{id}', 'games/{id}?play={n}', 'games/{id}/plays', 'games/{id}/timeline', 'games/live/stream', 'games/{id}/stream', 'players/former', 'players/{id}', 'leaders', 'seasons', 'seasons/{n}'].map(e => '/api/v1/' + e),
     notes: 'Read-only. Add ?season=N to most endpoints to look at an archived season. Times are ISO-8601 UTC plus epoch ms. Nothing is revealed before it has aired.',
   }));
 
@@ -279,7 +279,50 @@ module.exports = function createApi(ctx) {
     return g;
   }
 
-  route(/^games\/([A-Za-z0-9_-]+)$/, (q, now, m) => gameDetail(seasonOf(q), findGame(seasonOf(q), m[1]), now));
+  // ---- replay scrubbing: a game as it stood after a given play, and a per-play timeline to draw a scrubber from.
+  // Same no-spoiler rule as everything else: a game on air can only be scrubbed up to its last aired play.
+  const playsAvailable = (se, g, now, status) => status === 'scheduled' ? 0 : status === 'final' ? fullSim(se, g).sim.events.length : playsAired(fullSim(se, g).tl, Math.max(0, now - g.airStart));
+  function gameAt(se, g, now, want) {
+    const status = gameStatus(g, now), avail = playsAvailable(se, g, now, status);
+    if (status === 'scheduled') throw new HttpError(409, 'This game has not started yet.');
+    const n = Math.min(want, avail), { sim } = fullSim(se, g), part = partialSim(se, g, n);
+    const ev = n ? sim.events[n - 1] : null, st = ev ? ev.post : sim.events[0].pre;
+    return {
+      game: gameSummary(se, g, now), at: { play: n, of: status === 'final' ? avail : null, playsAvailable: avail, clamped: want > avail },
+      score: { home: st.score[0], away: st.score[1] },
+      situation: Object.assign(stateOut(st), { possession: st.poss === 0 ? g.home : g.away }),
+      quarters: quartersOut(part), winProbability: { home: round(IFL.winProb(part), 3) },
+      play: ev ? playOut(ev, n - 1, g.home, g.away) : null,
+      next: n < avail ? playOut(sim.events[n], n, g.home, g.away) : null,
+      box: boxOut(part, se, g),
+    };
+  }
+  const tlCache = new Map();
+  function timelineOf(se, g) { // every play once: score, clock and win probability after it, and when it finished airing
+    return remember(tlCache, 12, gameKey(se, g), () => {
+      const { sim, tl } = fullSim(se, g);
+      const step = new IFL.Game(g.home, g.away, Object.assign({ seed: g.seed }, gameOpts(g, se.rosters)));
+      return sim.events.map((ev, i) => {
+        step.step();
+        return { n: i + 1, quarter: ev.pre.qtr, clock: IFL.fmtClock(ev.pre.clock), kind: ev.kind, banner: ev.banner || null,
+          possession: ev.pre.poss === 0 ? g.home : g.away, scoringTeam: ev.scoring == null ? null : ev.scoring === 0 ? g.home : g.away,
+          score: { home: ev.post.score[0], away: ev.post.score[1] }, winProbability: round(IFL.winProb(step), 3),
+          airedAtMs: Math.round(tl[i].start + tl[i].pre + tl[i].act) };
+      });
+    });
+  }
+  route(/^games\/([A-Za-z0-9_-]+)\/timeline$/, (q, now, m) => {
+    const se = seasonOf(q), g = findGame(se, m[1]), status = gameStatus(g, now), avail = playsAvailable(se, g, now, status);
+    const rows = status === 'scheduled' ? [] : timelineOf(se, g).slice(0, avail);
+    const quarters = [], scoring = [];
+    rows.forEach((r, i) => { if (!i || r.quarter !== rows[i - 1].quarter) quarters.push({ quarter: r.quarter, firstPlay: r.n }); if (r.scoringTeam) scoring.push(r.n); });
+    return { game: g.gid, season: se.number, status, plays: avail, total: status === 'final' ? avail : null, quarters, scoringPlays: scoring, timeline: rows };
+  });
+
+  route(/^games\/([A-Za-z0-9_-]+)$/, (q, now, m) => {
+    const se = seasonOf(q), g = findGame(se, m[1]);
+    return q.has('play') ? gameAt(se, g, now, int(q.get('play'), 0, 0, 100000)) : gameDetail(se, g, now);
+  });
 
   route(/^games\/([A-Za-z0-9_-]+)\/plays$/, (q, now, m) => {
     const se = seasonOf(q), g = findGame(se, m[1]), status = gameStatus(g, now);

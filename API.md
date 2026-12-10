@@ -22,6 +22,8 @@ A public, read-only JSON API for the league. It runs inside the normal server, s
 | `GET /api/v1/games/live` | The game on air right now, with situation, score, win probability, box score and recent plays. `{ "live": false }` when nothing is on. |
 | `GET /api/v1/games/{id}` | One game (`W1G1`, `P-SF1`, `P-SF2`, `P-F` for the IFL Bowl). Content depends on its status, see below. |
 | `GET /api/v1/games/{id}/plays` | Play-by-play, oldest first. Supports polling with `?since=`. |
+| `GET /api/v1/games/{id}?play=N` | The game as it stood after play N: score, situation, line score, win probability, box score, that play and the next. For replay scrubbing. |
+| `GET /api/v1/games/{id}/timeline` | One row per play (clock, score, win probability, scoring team, when it aired) plus quarter starts and scoring plays: everything needed to draw a scrubber. |
 | `GET /api/v1/games/live/stream`, `GET /api/v1/games/{id}/stream` | Live push stream (Server-Sent Events) of plays, scores and the final. See [Live streams](#live-streams-server-sent-events). |
 | `GET /api/v1/players/{id}` | One player (`MIS-QB1`): team, rating, age, injury, season stats, and `career` (every season, totals, championships). Works for retired players too. |
 | `GET /api/v1/players/former` | Retired and former players with their whole careers. See below. |
@@ -89,6 +91,14 @@ Streams always follow the current season. The same no-spoiler rule applies as ev
 **Resuming.** Every `play` has an id like `W1G1:17` (game and play number). A browser's `EventSource` reconnects by itself and sends it back as `Last-Event-ID`, so any plays missed during the drop are replayed. Other clients can pass `?since=W1G1:17`, or a bare `?since=17` on a per-game stream. A fresh connection with neither starts from right now.
 
 **Limits.** At most 5 open streams per IP and 1000 in total, with `429` beyond that (`IFL_API_STREAMS` changes the per-IP number, `0` for no limit). The server sends a `: ping` comment every 15 seconds to keep the connection alive through proxies. It sets `X-Accel-Buffering: no` so nginx streams it without extra configuration.
+
+### Replays: `?play=N` and `/timeline`
+
+Every game can be scrubbed play by play, the same way the site's replay slider does it.
+
+- `GET /api/v1/games/W5G1/timeline` returns `plays` (how many can be scrubbed), `quarters` (`{ quarter, firstPlay }`), `scoringPlays` (play numbers) and `timeline`: for each play `n`, `quarter`, `clock` (before the snap), `kind`, `banner`, `possession`, `scoringTeam`, `score` after it, the home team's `winProbability` after it, and `airedAtMs` (milliseconds after kickoff when it finished airing).
+- `GET /api/v1/games/W5G1?play=104` returns the game after 104 plays: `at` (`play`, `of`, `playsAvailable`, `clamped`), `score`, `situation`, `quarters`, `winProbability`, `play` (the one just run), `next` (the one coming up) and `box`. `?play=0` is kickoff.
+- A game on air can only be scrubbed up to its last aired play: `plays` grows as it airs, `total` and `at.of` stay `null`, and asking for more returns the latest play with `clamped: true`. A game that hasn't started returns an empty timeline, and `?play=` returns `409`.
 
 ### `/players/former`
 
