@@ -727,26 +727,41 @@ function confetti(colors) {
 // ---------------------------------------------------------------- fullscreen ("theater") mode
 // Moves the scoreboard, field and last-play strip into a full-screen stage; everything keeps running.
 const Theater = (() => {
-  let on = false, slots = [], ro = null, raf = 0, idleT = 0, lock = null, lastTap = null;
+  let on = false, slots = [], ro = null, fq = null, idleT = 0, lock = null, lastTap = null;
   const RATIO = 1200 / 533.3; // the field's shape (its SVG viewBox)
   const parts = () => [$('#board'), document.querySelector('.fieldcard .fieldwrap'), document.querySelector('.fieldcard .lastplay'), $('#scrubber')]; // the scrubber only shows for replays
   // Size the stage so the scoreboard, field and play text fill the screen exactly, whatever the screen: measured, not guessed,
   // so it is right with collapsing browser toolbars, notches, tablets in either orientation and TVs.
   function fit() {
-    raf = 0; if (!on) return;
+    fq = null; if (!on) return;
     const T = $('#theater'), st = $('#theaterStage'), fw = st.querySelector('.fieldwrap'); if (!fw) return;
     const cs = getComputedStyle(T);
     const aw = T.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), ah = T.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
     if (aw < 50 || ah < 50) return;
-    st.style.setProperty('--tz', Math.max(1, Math.min(3, Math.min(aw, ah * 1.78) / 1100)).toFixed(3)); // bigger screens get a bigger scoreboard
+    // The field has a fixed shape, so the scoreboard, play text and slider (the "chrome") compete with it for height.
+    // Give the field the full screen width whenever possible, and let the chrome use whatever height is left over:
+    // a bigger scoreboard on tall screens, a compact one on wide screens. (Sizing it from the screen size alone left
+    // black bars at the sides, because an oversized scoreboard squeezed the field.)
+    const want = Math.max(1, Math.min(2.4, Math.min(aw, ah * 1.78) / 1100)); // the size we'd like on a big screen
+    const heightForField = aw / RATIO;
+    const floor = Math.max(0.8, Math.min(1.3, aw / 2400)); // never smaller than this; very wide screens need bigger text to match their bigger field
+    let tz = 1, chrome = 0;
+    for (let i = 0; i < 4; i++) {
+      st.style.setProperty('--tz', tz.toFixed(3)); st.style.width = aw + 'px';
+      chrome = st.getBoundingClientRect().height - fw.getBoundingClientRect().height;
+      const fitMax = (ah - heightForField) / (chrome / tz); // the largest scale at which the field still spans the width
+      const next = Math.max(floor, Math.min(want, fitMax));
+      if (Math.abs(next - tz) < 0.01) break;
+      tz = next;
+    }
     let w = aw;
-    for (let i = 0; i < 3; i++) { st.style.width = w + 'px'; const chrome = st.getBoundingClientRect().height - fw.getBoundingClientRect().height; w = Math.max(240, Math.min(aw, (ah - chrome) * RATIO)); }
+    for (let i = 0; i < 3; i++) { st.style.width = w + 'px'; chrome = st.getBoundingClientRect().height - fw.getBoundingClientRect().height; w = Math.max(240, Math.min(aw, (ah - chrome) * RATIO)); }
     st.style.width = w + 'px';
     const h = st.getBoundingClientRect().height;
     if (h > ah + 1) st.style.width = Math.max(240, w * ah / h) + 'px'; // text wrapped differently than measured: shrink to fit
     fitOverlay();
   }
-  const refit = () => { if (on && !raf) raf = requestAnimationFrame(fit); };
+  const refit = () => { if (on && !fq) fq = raf(fit); }; // the shared raf() helper also has a timer fallback, so a throttled or hidden page still refits
   // hide the buttons and mouse cursor after a few idle seconds; any touch, click or movement brings them back
   function wake() { const T = $('#theater'); T.classList.remove('idle'); clearTimeout(idleT); if (on) idleT = setTimeout(() => T.classList.add('idle'), 3000); }
   async function keepAwake() { try { if (on && !lock && navigator.wakeLock && !document.hidden) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } } catch (e) { lock = null; } }
@@ -1195,7 +1210,7 @@ const Scrub = (() => {
   const track = input.parentNode;
   track.addEventListener('pointermove', e => {
     if (!isLocal() || dragging || e.pointerType !== 'mouse') return;
-    const r = input.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left - 8) / Math.max(1, r.width - 16)));
+    const r = marks.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width))); // measured, so it stays right when fullscreen scales the slider
     hovering = true; paint(Math.round(f * P.N), true);
   });
   track.addEventListener('pointerleave', () => { hovering = false; sync(); });
