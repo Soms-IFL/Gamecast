@@ -112,6 +112,7 @@ Open the **Admin** tab and sign in with the admin password.
   - **Teams without one:** their home games are played at a neutral stadium the admin picks, with no home advantage unless that stadium's team is playing.
   - **The IFL Bowl:** Season 1 is hosted by Miskauga, the founding team. After that, the previous champion hosts, falling back to Miskauga if the champion has no stadium.
   - **No stadiums entered:** every team hosts in its own city.
+  - **Starting stadiums:** a brand-new league begins with the IFL's stadiums already entered (for example Alloy Field in Miskauga). Parikia plays its home games at Spearhead-Camdyn Field, Montford at Unicellular Stadium and Bradyville at Skyline Stadium. The list lives in `DEFAULT_VENUES` in `server.js`. Once a league exists, this panel owns the list, so editing it (or clearing it) is never undone by a restart, and resetting the league keeps your stadiums.
   - **When changes take effect:** they only affect games that haven't started.
 - **Season length (days):** how many real days a season takes from the first kickoff to the IFL Bowl. The regular season is spread over every day except the last, and the last day is finals day. The default is 4 days:
 

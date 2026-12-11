@@ -55,7 +55,24 @@ const DEFAULT_SETTINGS = { dailyStart: '19:00', seasonDays: 4, gapMin: 10, break
 let db = readJSON(DB_FILE, null);
 if (!db) db = { version: 2, rev: 1, settings: Object.assign({}, DEFAULT_SETTINGS), seasonNo: 0, season: null, nextSeason: null, history: [] };
 db.settings = Object.assign({}, DEFAULT_SETTINGS, db.settings);
-db.venues = db.venues || { stadiums: {}, homeAt: {} };
+// The league's stadiums. A brand-new league starts with these; after that the admin's Stadiums panel owns them
+// (a league that already has its own list, even an empty one, is never overwritten). Teams without a stadium
+// play home games at the stadium named in homeAt.
+const DEFAULT_VENUES = {
+  stadiums: {
+    MIS: { name: 'Alloy Field', town: 'Miskauga' },
+    LAI: { name: 'Maeve Golden Stadium', town: 'New Shelby' },
+    GHB: { name: 'Unicellular Stadium', town: 'Greene Hill' },
+    DEN: { name: 'Spearhead-Camdyn Field', town: 'Dennison' },
+    KYL: { name: 'Kyleton Stadium', town: 'Kyleton' },
+    ASH: { name: 'Enigma-Turing Field', town: 'Ashford' },
+    ARG: { name: 'Argyros Stadium', town: 'Argiroupolis' },
+    NSO: { name: 'Skyline Stadium', town: 'Kennedy Park' },
+    NWT: { name: 'Stoneridge Stadium', town: 'Newtown' },
+  },
+  homeAt: { PAR: 'DEN', MON: 'GHB', BRV: 'NSO' },
+};
+db.venues = db.venues || JSON.parse(JSON.stringify(DEFAULT_VENUES));
 delete db.settings.gamesPerDay; delete db.settings.autoNextHours; delete db.nextSeasonAt;
 let dirty = false;
 function touch() { db.rev++; dirty = true; }
