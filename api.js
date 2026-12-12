@@ -165,7 +165,7 @@ module.exports = function createApi(ctx) {
 
   route(/^$/, () => ({
     name: 'IFL Gamecast API', version: 1, docs: 'See API.md in the project, or request the links below.',
-    endpoints: ['status', 'teams', 'teams/{id}', 'standings', 'games', 'games/live', 'games/{id}', 'games/{id}?play={n}', 'games/{id}/plays', 'games/{id}/timeline', 'games/live/stream', 'games/{id}/stream', 'games/{id}/video', 'videos', 'players/former', 'players/{id}', 'leaders', 'seasons', 'seasons/{n}'].map(e => '/api/v1/' + e),
+    endpoints: ['status', 'teams', 'teams/{id}', 'standings', 'games', 'games/live', 'games/{id}', 'games/{id}?play={n}', 'games/{id}/plays', 'games/{id}/timeline', 'games/live/stream', 'games/{id}/stream', 'games/{id}/video', 'videos', 'records', 'players/former', 'players/{id}', 'leaders', 'seasons', 'seasons/{n}'].map(e => '/api/v1/' + e),
     notes: 'Read-only. Add ?season=N to most endpoints to look at an archived season. Times are ISO-8601 UTC plus epoch ms. Nothing is revealed before it has aired.',
   }));
 
@@ -469,6 +469,18 @@ module.exports = function createApi(ctx) {
     const cats = want ? [want] : Object.keys(CATEGORIES);
     const out = {}; cats.forEach(k => out[k] = build(k));
     return { season: se.number, categories: out };
+  });
+
+  // The record book: longest plays, best games and seasons, streaks, careers. See records.js.
+  const recordBook = require('./records.js')({ IFL, getDb, careers, careerTotals, teamRef });
+  route(/^records$/, q => {
+    const raw = q.get('season'), cat = q.get('category'), grp = q.get('group');
+    if (raw && raw !== 'all' && !/^\d+$/.test(raw)) throw bad('season must be a number or "all".');
+    const groupIds = recordBook.GROUPS.map(g => g.id);
+    if (grp && !groupIds.includes(grp)) throw bad('Unknown group. Use one of: ' + groupIds.join(', ') + '.');
+    if (cat && !recordBook.CATS[cat]) throw bad('Unknown category. See /api/v1/records for the keys.');
+    if (raw && raw !== 'all') { const db = getDb(); if (!db.history.some(h => h.number === +raw) && !(db.season && db.season.number === +raw)) throw notFound('No season ' + raw + '.'); }
+    return recordBook.get({ season: raw && raw !== 'all' ? +raw : null, category: cat, group: grp, limit: int(q.get('limit'), 10, 1, 50) });
   });
 
   route(/^videos$/, q => {

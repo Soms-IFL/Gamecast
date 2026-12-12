@@ -28,6 +28,7 @@ A public, read-only JSON API for the league. It runs inside the normal server, s
 | `GET /api/v1/games/{id}/timeline` | One row per play (clock, score, win probability, scoring team, when it aired) plus quarter starts and scoring plays: everything needed to draw a scrubber. |
 | `GET /api/v1/games/live/stream`, `GET /api/v1/games/{id}/stream` | Live push stream (Server-Sent Events) of plays, scores and the final. See [Live streams](#live-streams-server-sent-events). |
 | `GET /api/v1/players/{id}` | One player (`MIS-QB1`): team, rating, age, injury, season stats, and `career` (every season, totals, championships). Works for retired players too. |
+| `GET /api/v1/records` | The record book: longest plays, best single games and seasons, drives, streaks, careers. See [Records](#records). |
 | `GET /api/v1/players/former` | Retired and former players with their whole careers. See below. |
 | `GET /api/v1/leaders` | Season stat leaders. |
 | `GET /api/v1/seasons` | Every season with its champion and runner-up. |
@@ -101,6 +102,29 @@ Every game can be scrubbed play by play, the same way the site's replay slider d
 - `GET /api/v1/games/W5G1/timeline` returns `plays` (how many can be scrubbed), `quarters` (`{ quarter, firstPlay }`), `scoringPlays` (play numbers) and `timeline`: for each play `n`, `quarter`, `clock` (before the snap), `kind`, `banner`, `possession`, `scoringTeam`, `score` after it, the home team's `winProbability` after it, and `airedAtMs` (milliseconds after kickoff when it finished airing).
 - `GET /api/v1/games/W5G1?play=104` returns the game after 104 plays: `at` (`play`, `of`, `playsAvailable`, `clamped`), `score`, `situation`, `quarters`, `winProbability`, `play` (the one just run), `next` (the one coming up) and `box`. `?play=0` is kickoff.
 - A game on air can only be scrubbed up to its last aired play: `plays` grows as it airs, `total` and `at.of` stay `null`, and asking for more returns the latest play with `clamped: true`. A game that hasn't started returns an empty timeline, and `?play=` returns `409`.
+
+### Records
+
+`GET /api/v1/records` is the league record book. Every finished game is replayed once on the server, so each play is known exactly (who carried or caught it, how far, whether it scored).
+
+| Parameter | |
+|---|---|
+| `season` | `all` (default) or a season number, to see only that season's records. Streaks and careers are all-time only and are left out when a season is chosen. |
+| `group` | `plays`, `playerGame`, `teamGame`, `drives`, `playerSeason`, `teamSeason`, `streaks` or `career`. |
+| `category` | One category, such as `longest_td`, `g_py`, `t_margin`, `s_ry` or `c_ptd`. The keys are in every answer. |
+| `limit` | Entries per category, 1 to 50 (default 10). |
+
+The answer has `groups`, each with `categories` (`key`, `label`, `unit`, `direction`) and ranked `entries`. Every entry has `rank`, `tied` and `value` (time values are seconds), plus whatever fits the record: the `player`, the `team` and `opponent`, the `game` (with `url`, and `playUrl` for a single play, so `?play=N` opens it), the `play` itself (quarter, clock and the play-by-play line), the stat line, or the streak dates.
+
+- **Single play:** longest touchdown (and by type: rushing, passing, kickoff return, punt return, interception return, fumble return), longest run, pass, field goal, punt and returns.
+- **Single game, players:** passing, rushing and receiving yards, completions, touchdowns, sacks, tackles, interceptions, forced fumbles, field goals.
+- **Single game, teams:** points, margin of victory, biggest comeback, highest and lowest scoring game, points in a quarter, yards, first downs, sacks, takeaways, penalties, time of possession, fewest yards allowed.
+- **Drives:** longest by yards, plays and time.
+- **Single season:** players (yards, touchdowns, sacks, tackles, interceptions, field goals) and teams (wins, points scored, fewest points allowed, point differential; finished regular seasons only).
+- **Teams over time:** longest winning and losing streaks (across seasons, playoffs included), IFL Bowl titles and appearances.
+- **Career:** totals for active and retired players together, games played and championships.
+
+Ties share a rank (`tied: true`); the first to set a mark is listed first. Records update as games finish, and the answer is cached until then.
 
 ### Videos
 

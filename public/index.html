@@ -506,6 +506,40 @@ svg.wp{display:block;width:100%;height:170px}
 .pic .s{font-family:"Barlow Condensed";font-weight:800;font-size:17px;color:var(--muted)}
 .legend{font-size:11.5px;color:var(--muted);padding:8px 6px 0}
 #standings,#histSeasonBody .sgrid > div,#formerBody{container-type:inline-size}
+/* ---------- records */
+.rnav{display:flex;gap:6px;flex-wrap:wrap;padding:0 16px 12px}
+.rnav button{border:1px solid var(--border);background:var(--surface);color:var(--text-2);border-radius:99px;padding:6px 13px;font-weight:800;font-size:12.5px;cursor:pointer;min-height:34px}
+.rnav button:hover{border-color:var(--border-2);color:var(--text)}
+.rnav button.on{background:var(--text);color:var(--surface);border-color:var(--text)}
+.rnote{color:var(--muted);font-size:13px;margin:2px 2px 12px}
+.rgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px;align-items:start}
+.rcard{background:var(--surface);border:1px solid var(--border);border-top:3px solid var(--rc,var(--accent));border-radius:var(--r);padding:14px 16px 12px;min-width:0}
+.rcard h4{margin:0 0 8px;font-size:12px;font-weight:900;letter-spacing:.7px;text-transform:uppercase;color:var(--muted)}
+.rtop{display:flex;align-items:center;gap:14px}
+.rval{font-family:'Barlow Condensed',sans-serif;font-weight:800;font-size:46px;line-height:.9;letter-spacing:-.5px;min-width:0}
+.rval small{font-size:15px;font-weight:800;color:var(--muted);margin-left:4px;letter-spacing:.3px}
+.rwho{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
+.rwho .nm{font-weight:800;font-size:15px;line-height:1.15;display:block;overflow:hidden;text-overflow:ellipsis}
+.rwho .pos{margin-left:6px;font-size:11px;font-weight:800;color:var(--muted)}
+.rsub{color:var(--text-2);font-size:12.5px;margin-top:9px;line-height:1.4}
+.rsub .when{color:var(--muted)}
+.rplay{margin-top:6px;padding:7px 10px;background:var(--surface-2);border-left:3px solid var(--rc,var(--accent));border-radius:0 var(--r-s) var(--r-s) 0;font-size:12.5px;color:var(--text-2);font-style:italic}
+.ract{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+.ract .btn{min-height:32px;padding:5px 11px;font-size:12.5px}
+.rmore{margin-top:8px;border-top:1px solid var(--border)}
+.rmore summary{cursor:pointer;font-weight:800;font-size:12.5px;color:var(--muted);list-style:none;padding:8px 2px 4px}
+.rmore summary::-webkit-details-marker{display:none}
+.rmore summary::after{content:" ▾"}
+.rmore[open] summary::after{content:" ▴"}
+.rcard table.rt{width:100%;border-collapse:collapse;margin-top:6px}
+.rcard table.rt td{padding:6px 4px;border-top:1px solid var(--border);font-size:12.5px;vertical-align:middle}
+.rcard table.rt td.rk{width:30px;color:var(--muted);font-weight:800}
+.rcard table.rt td.v{text-align:right;font-weight:900;white-space:nowrap;padding-left:8px}
+.rcard table.rt td .sub{color:var(--muted);font-size:11.5px}
+.rcard table.rt a{color:var(--link);font-weight:800;cursor:pointer;margin-left:6px}
+.rtag{display:inline-block;font-size:10.5px;font-weight:900;letter-spacing:.4px;text-transform:uppercase;border-radius:4px;padding:1px 6px;background:var(--chip);color:var(--text-2);margin-left:6px;vertical-align:middle}
+.rtag.live{background:var(--good);color:#fff}
+@media(max-width:560px){.rgrid{grid-template-columns:1fr}.rval{font-size:40px}}
 /* ---------- replay video dialog */
 dialog.vdlg{border:1px solid var(--border-2);background:var(--surface);color:var(--text);border-radius:var(--r);padding:0;width:min(540px,calc(100vw - 24px));box-shadow:0 24px 70px rgba(0,0,0,.55)}
 dialog.vdlg::backdrop{background:rgba(0,0,0,.62)}
@@ -683,6 +717,7 @@ input[type=number],input[type=password],input[type=time],input[type=date],input[
       <button data-v="game" class="on">Live</button>
       <button data-v="season">Season</button>
       <button data-v="history">History</button>
+      <button data-v="records">Records</button>
       <button data-v="former">Retired</button>
       <button data-v="teams">Teams</button>
       <button data-v="map">Map</button>
@@ -804,6 +839,12 @@ input[type=number],input[type=password],input[type=time],input[type=date],input[
   <section class="view" id="v-history">
     <div class="pagehd"><h2>History</h2></div>
     <div id="histBody"></div>
+  </section>
+
+  <!-- RECORDS -->
+  <section class="view" id="v-records">
+    <div class="pagehd"><h2>League records</h2></div>
+    <div id="recordsBody"></div>
   </section>
 
   <!-- RETIRED & FORMER PLAYERS -->

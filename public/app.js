@@ -160,6 +160,7 @@ function showView(v) {
   if (v === 'season') renderSeason();
   if (v === 'history') renderHistory();
   if (v === 'former') renderFormer();
+  if (v === 'records') renderRecords();
   if (v === 'teams') renderTeams();
   if (v === 'map') renderMap();
   if (v === 'admin') renderAdmin();
@@ -2115,6 +2116,121 @@ function formerDetailHTML(p) {
     <tr><td class="l"><b>Career</b></td><td></td><td></td><td></td><td><b>${p.peakRating}</b></td><td><b>${p.gamesPlayed}</b></td><td class="l"><b>${esc(p.summary)}</b></td></tr></table>`;
 }
 
+// ---------------------------------------------------------------- RECORDS
+// Everything comes from /api/v1/records (see records.js): the longest plays, best games and seasons, streaks and careers.
+const RUI = { scope: 'all', group: 'plays' };
+const recData = {};
+let recLoading = false;
+const recTeam = o => (o && (teamById(o.id) || { id: o.id, abbr: o.abbr, full: o.name, name: o.name, colors: o.colors || ['#555', '#999'] })) || null;
+const recSig = () => { const S = NET.state && NET.state.season; return (S ? S.number + ':' + S.games.filter(g => g.result).length : '0') + '|' + ((NET.state && NET.state.historyIndex) || []).length; };
+function recValue(c, v) {
+  if (c.unit === 'time') return Math.floor(v / 60) + ':' + String(Math.round(v % 60)).padStart(2, '0');
+  return v.toLocaleString('en-US');
+}
+const REC_UNIT = { yards: 'yds', points: 'pts', wins: 'wins', games: 'games', plays: 'plays', time: '' };
+async function renderRecords() {
+  const body = $('#recordsBody');
+  if (!NET.online || !NET.state) { body.innerHTML = offlineNote(); return; }
+  const sig = recSig(), cached = recData[RUI.scope];
+  if (!cached || cached.sig !== sig) {
+    if (recLoading) return;
+    recLoading = true;
+    if (!cached) body.innerHTML = '<div class="card"><div class="empty">Working out the record book…</div></div>';
+    try {
+      const r = await fetch('/api/v1/records?limit=10' + (RUI.scope === 'all' ? '' : '&season=' + RUI.scope), { cache: 'no-store' });
+      if (!r.ok) throw new Error('bad');
+      recData[RUI.scope] = { sig, data: await r.json() };
+    } catch (e) { recLoading = false; if (!cached) body.innerHTML = '<div class="card"><div class="empty">Could not load the records. Try again in a moment.</div></div>'; return; }
+    recLoading = false;
+  }
+  drawRecords();
+}
+async function recWatch(season, gid, n) { // open the replay of a record game, paused just before the play when there is one
+  const cur = NET.state && NET.state.season && NET.state.season.number === season;
+  let S; try { S = await seasonDetail(season); } catch (e) { return; }
+  const g = (S.games || []).find(x => x.gid === gid); if (!g) return;
+  watchLocal(g, 'replay', `Season ${season} · ${gameLabel(g)} · ${teamById(g.away) ? teamById(g.away).abbr : g.away} @ ${teamById(g.home) ? teamById(g.home).abbr : g.home}`, cur ? null : S.rosters);
+  if (n) setTimeout(() => { try { Scrub.seekTo(n - 1); } catch (e) {} }, 60);
+}
+function drawRecords() {
+  const body = $('#recordsBody'), D = recData[RUI.scope].data;
+  const all = recData.all ? recData.all.data : D;
+  const seasons = all.seasons.slice().sort((a, b) => b - a);
+  let groups = D.groups;
+  if (!groups.some(g => g.id === RUI.group)) RUI.group = groups[0] ? groups[0].id : 'plays';
+  const grp = groups.find(g => g.id === RUI.group);
+  const whenOf = e => e.game ? `S${e.game.season} ${esc(e.game.label || '')}` : '';
+  const vsOf = e => e.game ? `${esc(e.game.away.abbr)} @ ${esc(e.game.home.abbr)}` : '';
+  const holder = (c, e) => {
+    const t = recTeam(e.team);
+    if (e.player) return `<span class="rwho">${t ? crest(t, 34) : ''}<span style="min-width:0"><span class="nm">${esc(e.player.name)}<span class="pos">${esc(e.player.position || '')}</span></span><span class="muted" style="font-size:12px">${t ? esc(t.full) : ''}</span></span></span>`;
+    if (t) return `<span class="rwho">${crest(t, 34)}<span style="min-width:0"><span class="nm">${esc(t.full)}</span></span></span>`;
+    if (e.game) return `<span class="rwho"><span style="min-width:0"><span class="nm">${vsOf(e)}</span><span class="muted" style="font-size:12px">${e.game.score ? e.game.score.away + '–' + e.game.score.home : ''}</span></span></span>`;
+    return '';
+  };
+  const detail = (c, e) => { // the line under the holder
+    const bits = [];
+    const scoreTxt = e.game && e.game.score && e.team && e.game.home && e.game.away ? (() => { const mine = e.team.id === e.game.home.id ? e.game.score.home : e.game.score.away, theirs = e.team.id === e.game.home.id ? e.game.score.away : e.game.score.home; return (mine > theirs ? 'W ' : mine < theirs ? 'L ' : 'T ') + mine + '–' + theirs; })() : '';
+    if (c.key.startsWith('longest')) bits.push(`${e.opponent ? 'vs ' + esc(e.opponent.abbr) + ' · ' : ''}<span class="when">${whenOf(e)} · ${e.play.quarter <= 4 ? 'Q' + e.play.quarter : 'OT'} ${esc(e.play.clock)}</span>`);
+    else if (c.key.startsWith('g_')) { const st = e.statLine || {}; bits.push(`${e.opponent ? 'vs ' + esc(e.opponent.abbr) + ' · ' : ''}<span class="when">${whenOf(e)}${scoreTxt ? ' · ' + scoreTxt : ''}</span>`); const x = recStatLine(c.key, st); if (x) bits.push(x); }
+    else if (c.key.startsWith('t_')) bits.push(`${e.opponent ? 'vs ' + esc(e.opponent.abbr) + ' · ' : ''}<span class="when">${whenOf(e)}${scoreTxt ? ' · ' + scoreTxt : ''}${c.key === 't_qpts' && e.quarter ? ' · ' + (e.quarter <= 4 ? 'Q' + e.quarter : 'OT') : ''}</span>`);
+    else if (c.key.startsWith('d_')) { const d = e.drive; bits.push(`${e.opponent ? 'vs ' + esc(e.opponent.abbr) + ' · ' : ''}<span class="when">${whenOf(e)}</span>`, `${d.plays} plays, ${d.yards} yards, ${Math.floor(d.seconds / 60)}:${String(d.seconds % 60).padStart(2, '0')}${d.from ? ' · from ' + esc(d.from) : ''}${d.result ? ' · ' + esc(d.result) : ''}`); }
+    else if (c.key.startsWith('ts_')) bits.push(`<span class="when">Season ${e.season}</span> · ${esc(e.record)} · ${e.pointsFor} for, ${e.pointsAgainst} against`);
+    else if (c.key.startsWith('s_')) bits.push(`<span class="when">Season ${e.season}</span>${e.gamesPlayed ? ' · ' + e.gamesPlayed + ' games' : ''}${e.inProgress ? '<span class="rtag live">In progress</span>' : ''}`);
+    else if (c.key === 'st_win' || c.key === 'st_loss') bits.push(`${esc(e.from)} to ${esc(e.to)}${e.ongoing ? '<span class="rtag live">Active</span>' : ''}`);
+    else if (c.key === 'st_titles' || c.key === 'st_finals') bits.push(`<span class="when">Seasons ${e.seasons.join(', ')}</span>`);
+    else if (c.key.startsWith('c_')) bits.push(`<span class="when">${e.firstSeason === e.lastSeason ? 'Season ' + e.firstSeason : 'Seasons ' + e.firstSeason + '–' + e.lastSeason}</span> · ${e.seasons} season${e.seasons === 1 ? '' : 's'}<span class="rtag${e.status === 'active' ? ' live' : ''}">${esc(e.status)}</span>`);
+    return bits;
+  };
+  const short = (c, e) => { // one line for the lower ranks
+    const t = recTeam(e.team);
+    const nm = e.player ? `<b>${esc(e.player.name)}</b>${t ? ' · ' + esc(t.abbr) : ''}` : t ? `<b>${esc(t.full)}</b>` : e.game ? `<b>${vsOf(e)}</b>` : '';
+    const where = e.game ? `S${e.game.season} ${esc(e.game.label || '')}` : e.season ? 'S' + e.season : e.seasons && Array.isArray(e.seasons) ? 'S' + e.seasons.join(', S') : e.firstSeason ? (e.firstSeason === e.lastSeason ? 'S' + e.firstSeason : 'S' + e.firstSeason + '–S' + e.lastSeason) : '';
+    return `${nm}<div class="sub">${where}${e.opponent && e.game ? ' · vs ' + esc(e.opponent.abbr) : ''}</div>`;
+  };
+  const card = c => {
+    const top = c.entries[0], unit = REC_UNIT[c.unit] || '';
+    if (!top) return `<div class="rcard"><h4>${esc(c.label)}</h4><div class="muted" style="font-size:13px">Not set yet.</div></div>`;
+    const t = recTeam(top.team), col = t ? t.colors[0] : null;
+    const watch = e => e.game ? `<a data-w="${e.game.season}|${esc(e.game.id)}|${e.play ? e.play.n : 0}" title="Watch the replay${e.play ? ' of this play' : ''}">▶</a>` : '';
+    const tiedTxt = top.tied ? `<span class="rtag">Tied</span>` : '';
+    return `<div class="rcard" style="${col ? '--rc:' + col : ''}"><h4>${esc(c.label)}</h4>
+      <div class="rtop"><div class="rval">${recValue(c, top.value)}${unit ? '<small>' + unit + '</small>' : ''}</div>${holder(c, top)}</div>
+      <div class="rsub">${detail(c, top).join('<br>')}${tiedTxt}</div>
+      ${top.play && top.play.text ? `<div class="rplay">${esc(top.play.text)}</div>` : ''}
+      ${top.game ? `<div class="ract"><button class="btn" data-w="${top.game.season}|${esc(top.game.id)}|${top.play ? top.play.n : 0}">▶ Watch ${top.play ? 'the play' : 'the game'}</button></div>` : ''}
+      ${c.entries.length > 1 ? `<details class="rmore"><summary>Top ${c.entries.length}</summary>${listHTML(c)}</details>` : ''}
+    </div>`;
+  };
+  // a card's full top-10 list is a second element so the summary can sit in the button row
+  const listHTML = c => `<table class="rt">${c.entries.slice(1).map(e => `<tr><td class="rk">${e.tied ? 'T' : ''}${e.rank}</td><td>${short(c, e)}</td><td class="v">${recValue(c, e.value)}${watchLink(e)}</td></tr>`).join('')}</table>`;
+  const watchLink = e => e.game ? `<a data-w="${e.game.season}|${esc(e.game.id)}|${e.play ? e.play.n : 0}" title="Watch the replay${e.play ? ' of this play' : ''}">▶</a>` : '';
+  const seg = (name, opts) => `<div class="seg" data-seg="${name}">${opts.map(([v, l]) => `<button data-val="${v}" class="${String(RUI[name]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  body.innerHTML = `
+    <div class="card panel" style="margin-bottom:10px">
+      <div class="fctl">
+        <label><span class="lbl">Records from</span><select id="rScope"><option value="all"${RUI.scope === 'all' ? ' selected' : ''}>All time (${all.seasons.length} season${all.seasons.length === 1 ? '' : 's'})</option>${seasons.map(n => `<option value="${n}"${String(RUI.scope) === String(n) ? ' selected' : ''}>Season ${n} only</option>`).join('')}</select></label>
+      </div>
+      <div class="fsum" style="padding-bottom:10px"><span>${all.gamesAnalysed.toLocaleString('en-US')} games on record</span>${RUI.scope !== 'all' ? '<span>Streaks and careers need the all-time view</span>' : ''}</div>
+      <div class="rnav">${groups.map(g => `<button data-g="${g.id}" class="${g.id === RUI.group ? 'on' : ''}">${esc(g.label)}</button>`).join('')}</div>
+    </div>
+    ${grp ? `<div class="rnote">${esc(grp.note || '')}</div><div class="rgrid">${grp.categories.map(c => card(c)).join('')}</div>` : '<div class="card"><div class="empty">No records yet. They appear as games are played.</div></div>'}`;
+  body.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { RUI.group = b.dataset.g; drawRecords(); });
+  $('#rScope').onchange = e => { RUI.scope = e.target.value; renderRecords(); };
+  body.onclick = e => { const a = e.target.closest('[data-w]'); if (!a) return; const [se, gid, n] = a.dataset.w.split('|'); recWatch(+se, gid, +n); };
+}
+// "514 yds, 36/48, 3 TD" style detail for a single-game stat line
+function recStatLine(key, s) {
+  const p = [];
+  if (key === 'g_py' || key === 'g_pc' || key === 'g_ptd' || key === 'g_pint' || key === 'g_sk') { p.push((s.pc || 0) + '/' + (s.pa || 0) + ', ' + (s.py || 0) + ' yds'); if (s.ptd) p.push(s.ptd + ' TD'); if (s.pint) p.push(s.pint + ' INT'); }
+  else if (key === 'g_ry' || key === 'g_ra' || key === 'g_rtd') { p.push((s.ra || 0) + ' carries, ' + (s.ry || 0) + ' yds'); if (s.rtd) p.push(s.rtd + ' TD'); }
+  else if (key === 'g_recy' || key === 'g_rec' || key === 'g_rectd') { p.push((s.rec || 0) + ' catches, ' + (s.recy || 0) + ' yds'); if (s.rectd) p.push(s.rectd + ' TD'); }
+  else if (key === 'g_fgm') p.push((s.fgm || 0) + '/' + (s.fga || 0) + ' FG' + (s.fglng ? ', long ' + s.fglng : ''));
+  else if (key === 'g_tdtotal') { const b = []; if (s.rtd) b.push(s.rtd + ' rushing'); if (s.rectd) b.push(s.rectd + ' receiving'); if (s.krtd) b.push(s.krtd + ' kick return'); if (s.prtd) b.push(s.prtd + ' punt return'); if (s.deftd) b.push(s.deftd + ' defensive'); p.push(b.join(', ')); }
+  else if (key === 'g_sacks' || key === 'g_tk' || key === 'g_ints' || key === 'g_ff') { if (s.tk) p.push(s.tk + ' tackles'); if (s.sacks) p.push(s.sacks + ' sacks'); if (s.ints) p.push(s.ints + ' INT'); if (s.ff) p.push(s.ff + ' forced fumbles'); }
+  return p.join(' · ');
+}
+
 // ---------------------------------------------------------------- ADMIN
 let adminKey = store.get('ifl-admin', true);
 let adminMsg = null;
@@ -2343,6 +2459,7 @@ function onState() {
   if (view === 'teams') renderTeams();
   if (view === 'history' && !NET.history) renderHistory();
   if (view === 'former') renderFormer();
+  if (view === 'records') renderRecords();
   if (view === 'admin' && !document.activeElement.closest('#adminBody')) renderAdmin();
 }
 // once a second: keep the broadcast bar countdown fresh and switch to newly started games

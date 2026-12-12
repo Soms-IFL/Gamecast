@@ -54,6 +54,7 @@ Without the service, run `./start.sh`, inside `screen` or `tmux` so it keeps run
 | `setup.sh` | Linux setup: `bash setup.sh`. |
 | `server.js` | The league server: schedule, broadcasts, saving, admin API. No extra packages needed. |
 | `api.js` / `API.md` | The public read-only data API (`/api/v1`) and its reference. |
+| `records.js` | Builds the record book by replaying finished games (cached, so a new game only adds its own plays). |
 | `videos.js` | Stores and serves the replay videos an admin has saved (in `data/videos/`). |
 | `thumbs.js` | Makes smaller copies of big PNG logos so pages load fast (cached in `data/thumbs/`). |
 | `public/` | The website: `index.html`, `app.js` (interface), `engine.js` (game simulation) and `video.js` (the replay video exporter, loaded only when someone uses it). |
@@ -180,6 +181,7 @@ The Bowl also gets a short pregame break after the semifinals on finals day. Whi
 - **Season:** IFL West and IFL East standings, the playoff picture, the schedule with air times, results and league leaders. Any finished game can be **replayed** at your own pace (1×–10×), and scrubbed: drag the slider under the field (quarter marks and scoring plays are shown on it), use **◀ Prev Play** / **Next Play ▶** or the ← → keys, or click any play in the Play-by-Play to jump there. The slider also appears in fullscreen.
   - **Download video:** the **⬇ Video** button under the replay turns the game into an MP4 you keep: the full broadcast with graphics, at 720p up to 4K and 30 or 60 fps (1080p/60 by default). It is made in your browser, faster than real time (a normal game takes a minute or two), so it needs a current Chrome, Edge, Safari or Firefox on `https://` or `localhost`. You can cancel at any time. If the admin has saved a copy on the server, the dialog offers it as an instant download instead.
 - **History:** champions, all-time standings, league records, and every past season's standings, leaders and results, all replayable.
+- **Records:** the league record book. Pick all time or a single season, then browse single plays (longest touchdown, run, pass, field goal, punt, returns), single games for players and for teams (most passing yards, biggest comeback, most points in a quarter…), drives, single seasons, streaks and titles, and careers. Each record shows who set it, against whom and when, with the play, and **▶ Watch** opens the replay of that game just before the play. Every category has a top 10.
 - **Retired:** every player who has left the league, grouped by the season they left, their team or their position, with filters and a name search. Click a player for their season-by-season career, ratings and IFL Bowl titles.
 - **Exhibition** (top of the Live tab): play any matchup on your own screen. It's not saved and doesn't affect the league.
 
