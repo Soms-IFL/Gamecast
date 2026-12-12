@@ -54,7 +54,9 @@ Without the service, run `./start.sh`, inside `screen` or `tmux` so it keeps run
 | `setup.sh` | Linux setup: `bash setup.sh`. |
 | `server.js` | The league server: schedule, broadcasts, saving, admin API. No extra packages needed. |
 | `api.js` / `API.md` | The public read-only data API (`/api/v1`) and its reference. |
-| `public/` | The website: `index.html`, `app.js` (interface) and `engine.js` (game simulation). |
+| `videos.js` | Stores and serves the replay videos an admin has saved (in `data/videos/`). |
+| `thumbs.js` | Makes smaller copies of big PNG logos so pages load fast (cached in `data/thumbs/`). |
+| `public/` | The website: `index.html`, `app.js` (interface), `engine.js` (game simulation) and `video.js` (the replay video exporter, loaded only when someone uses it). |
 | `data/` | Created on first run. `league.json` holds the current season and all history; `config.json` holds the port and admin password. **Back this folder up.** |
 
 ## Running it by hand
@@ -80,6 +82,7 @@ If you'd rather not use the setup scripts:
 | `HOST` | `0.0.0.0` | Network interface. Use `127.0.0.1` if you only serve it through a reverse proxy. |
 | `IFL_ADMIN_PASSWORD` | from `data/config.json` | Admin password. |
 | `IFL_DATA_DIR` | `./data` | Where the league is saved. |
+| `IFL_VIDEO_MAX_MB` | `3072` | Largest replay video an admin can save on the server. |
 
 ### Letting friends in
 
@@ -127,6 +130,7 @@ Open the **Admin** tab and sign in with the admin password.
   The admin panel previews the day-by-day plan for whatever you enter.
 - **First game each day / Minutes between game starts:** when each day's games begin and how far apart they are. Times use the **server's** time zone. Viewers see times converted to their own clock.
 - **Break between seasons (days)** and **Start the next season automatically:** with the defaults, the next season starts the day after the IFL Bowl.
+- **Saved videos (Admin → Saved videos):** replay videos are made in the browser, so the server cannot make them itself. When you render one (⬇ Video under any replay) while signed in as admin, tick *Also save this video on the server*: it is uploaded to `data/videos/` and from then on every visitor can download it instantly and `/api/v1/games/{id}/video` serves it. The card lists what is saved, with download and delete. Videos can be large (a 1080p/60 game is roughly 100 to 200 MB), so delete what you do not need; `IFL_VIDEO_MAX_MB` caps one upload.
 - **Season start (Admin → Season start):** move the start of a season that hasn't begun yet. It works when the previous season has ended and the new one is created or waiting to be created. Pick a date and the whole calendar shifts: Week 1 starts that day at "First game each day". Once the season's first game has begun, the date is locked (use **Start new season** instead).
 - **Pause / Resume schedule:** stops new games from airing. A game already on air finishes.
 - **Start next game now:** airs the next scheduled game right away, then the rest follow the schedule.
@@ -174,6 +178,7 @@ The Bowl also gets a short pregame break after the semifinals on finals day. Whi
   - **Fullscreen:** the ⛶ button on the field, pressing F, or double-clicking / double-tapping the field shows just the scoreboard and field. It is sized to the real screen (phones, tablets in either orientation, TVs): the field fills the full width of the screen, and the scoreboard, play text and slider use the height that is left (only very wide or very short screens leave bars at the sides). The buttons and cursor hide after a few seconds (touch or move to bring them back), and the screen is kept awake where the browser allows it (needs HTTPS or `localhost`). Esc leaves it.
   - **Kickoff intro:** every game opens with a team-versus-team intro.
 - **Season:** IFL West and IFL East standings, the playoff picture, the schedule with air times, results and league leaders. Any finished game can be **replayed** at your own pace (1×–10×), and scrubbed: drag the slider under the field (quarter marks and scoring plays are shown on it), use **◀ Prev Play** / **Next Play ▶** or the ← → keys, or click any play in the Play-by-Play to jump there. The slider also appears in fullscreen.
+  - **Download video:** the **⬇ Video** button under the replay turns the game into an MP4 you keep: the full broadcast with graphics, at 720p up to 4K and 30 or 60 fps (1080p/60 by default). It is made in your browser, faster than real time (a normal game takes a minute or two), so it needs a current Chrome, Edge, Safari or Firefox on `https://` or `localhost`. You can cancel at any time. If the admin has saved a copy on the server, the dialog offers it as an instant download instead.
 - **History:** champions, all-time standings, league records, and every past season's standings, leaders and results, all replayable.
 - **Retired:** every player who has left the league, grouped by the season they left, their team or their position, with filters and a name search. Click a player for their season-by-season career, ratings and IFL Bowl titles.
 - **Exhibition** (top of the Live tab): play any matchup on your own screen. It's not saved and doesn't affect the league.

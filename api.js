@@ -27,7 +27,7 @@ const CATEGORIES = {
 };
 
 module.exports = function createApi(ctx) {
-  const { IFL, getDb, liveGame, estimateEnd, findLogos } = ctx;
+  const { IFL, getDb, liveGame, estimateEnd, findLogos, videos } = ctx;
 
   class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
   const notFound = msg => new HttpError(404, msg);
@@ -165,7 +165,7 @@ module.exports = function createApi(ctx) {
 
   route(/^$/, () => ({
     name: 'IFL Gamecast API', version: 1, docs: 'See API.md in the project, or request the links below.',
-    endpoints: ['status', 'teams', 'teams/{id}', 'standings', 'games', 'games/live', 'games/{id}', 'games/{id}?play={n}', 'games/{id}/plays', 'games/{id}/timeline', 'games/live/stream', 'games/{id}/stream', 'players/former', 'players/{id}', 'leaders', 'seasons', 'seasons/{n}'].map(e => '/api/v1/' + e),
+    endpoints: ['status', 'teams', 'teams/{id}', 'standings', 'games', 'games/live', 'games/{id}', 'games/{id}?play={n}', 'games/{id}/plays', 'games/{id}/timeline', 'games/live/stream', 'games/{id}/stream', 'games/{id}/video', 'videos', 'players/former', 'players/{id}', 'leaders', 'seasons', 'seasons/{n}'].map(e => '/api/v1/' + e),
     notes: 'Read-only. Add ?season=N to most endpoints to look at an archived season. Times are ISO-8601 UTC plus epoch ms. Nothing is revealed before it has aired.',
   }));
 
@@ -247,6 +247,13 @@ module.exports = function createApi(ctx) {
     return Object.assign({ live: true }, gameDetail(seasonOf(new URLSearchParams()), g, now, { plays: int(q.get('plays'), 5, 0, MAX_LIMIT) }));
   });
 
+  // ---- saved replay videos (made in the browser, saved on the server by an admin)
+  function videoOut(se, g) {
+    const v = videos ? videos.info(se.number, g.gid) : null;
+    if (!v) return null;
+    const url = '/api/v1/games/' + g.gid + '/video' + (se.current ? '' : '?season=' + se.number);
+    return { available: true, url, downloadUrl: url + (se.current ? '?' : '&') + 'download=1', bytes: v.bytes, width: v.width, height: v.height, fps: v.fps, seconds: v.seconds, codec: v.codec, savedAt: iso(v.savedAt), contentType: 'video/mp4' };
+  }
   function gameDetail(se, g, now, opt) {
     const sum = gameSummary(se, g, now), status = sum.status;
     const out = { game: sum, inactive: inactiveOut(se, g), venue: venueOut(g.venue) };
@@ -270,6 +277,7 @@ module.exports = function createApi(ctx) {
     out.progress = { playsAired: sim.events.length, playsTotal: sim.events.length };
     out.box = boxOut(sim, se, g);
     out.scoring = sim.events.map((ev, i) => ev.scoring == null ? null : playOut(ev, i, g.home, g.away)).filter(Boolean);
+    out.video = videoOut(se, g);
     return out;
   }
 
@@ -463,6 +471,20 @@ module.exports = function createApi(ctx) {
     return { season: se.number, categories: out };
   });
 
+  route(/^videos$/, q => {
+    const db = getDb(), limit = int(q.get('limit'), 100, 1, 500), want = q.get('season');
+    const out = [];
+    for (const v of videos ? videos.list() : []) {
+      if (want && +want !== v.season) continue;
+      const S = db.season && db.season.number === v.season ? db.season : db.history.find(h => h.number === v.season);
+      const g = S && S.games.find(x => x.gid.toUpperCase() === v.gid);
+      const cur = !!(db.season && db.season.number === v.season), url = '/api/v1/games/' + v.gid + '/video' + (cur ? '' : '?season=' + v.season);
+      out.push({ season: v.season, game: v.gid, label: g ? (g.label || 'Week ' + g.week) : null, home: g ? teamRef(g.home) : null, away: g ? teamRef(g.away) : null, score: g && g.result ? { home: g.result.score[0], away: g.result.score[1] } : null,
+        bytes: v.bytes, width: v.width, height: v.height, fps: v.fps, seconds: v.seconds, codec: v.codec, savedAt: iso(v.savedAt), url, downloadUrl: url + (cur ? '?' : '&') + 'download=1' });
+    }
+    return { total: out.length, totalBytes: out.reduce((a, v) => a + v.bytes, 0), videos: out.slice(0, limit) };
+  });
+
   route(/^seasons$/, () => {
     const db = getDb(), out = [];
     if (db.season) out.push({ number: db.season.number, current: true, done: !!db.season.champion, champion: db.season.champion ? teamRef(db.season.champion) : null, runnerUp: null, startedAt: iso(db.season.createdAt), endedAt: iso(db.season.endedAt || null) });
@@ -615,6 +637,14 @@ module.exports = function createApi(ctx) {
     try {
       const sm = req.method === 'GET' && clean.match(/^games\/([A-Za-z0-9_-]+)\/stream$/);
       if (sm) return openStream(req, res, sm[1], query);
+      const vm = (req.method === 'GET' || req.method === 'HEAD') && clean.match(/^games\/([A-Za-z0-9_-]+)\/video$/);
+      if (vm) {
+        const se = seasonOf(query), g = findGame(se, vm[1]), now = Date.now();
+        if (gameStatus(g, now) !== 'final') throw new HttpError(409, 'This game has not finished yet, so it has no video.');
+        const nm = 'IFL-S' + se.number + '-' + g.gid + '-' + g.away + '-at-' + g.home + '.mp4';
+        if (videos && videos.serve(req, res, se.number, g.gid, { download: query.get('download') === '1' || query.get('download') === 'true', filename: nm })) return;
+        throw notFound('No video has been saved for this game yet. Open its replay on the site and use Download video (an admin can also save it on the server so it is available here).');
+      }
       for (const [re, fn] of routes) {
         const m = clean.match(re);
         if (m) return reply(res, 200, fn(query, Date.now(), m));

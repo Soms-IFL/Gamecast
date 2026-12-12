@@ -23,6 +23,7 @@ const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const BREAK_MS = 60 * 1000; // minimum break after a game before the next can start
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const thumbs = require('./thumbs.js')(path.join(DATA_DIR, 'thumbs')); // smaller copies of big logo files (originals untouched)
+const videos = require('./videos.js')(path.join(DATA_DIR, 'videos'), { maxBytes: (+process.env.IFL_VIDEO_MAX_MB || 3072) * 1048576 }); // saved replay videos
 const LOGO_W = 384; // width the site asks for; enough for a 190px logo on a 2x screen
 
 // ------------------------------------------------------------------ config / password
@@ -445,7 +446,7 @@ async function serveStatic(req, res, p, url) {
   const thumb = w ? thumbs.get(file, w) : null;
   const etag = 'W/"' + st.size.toString(36) + '-' + Math.round(st.mtimeMs).toString(36) + (thumb ? '-w' + w : '') + '"';
   // versioned URLs never change content: logos (?v=mtime) and the scripts the page links as app.js?v=… / engine.js?v=…
-  const versioned = url.searchParams.has('v') && (rel.startsWith('/logos/') || rel === '/app.js' || rel === '/engine.js');
+  const versioned = url.searchParams.has('v') && (rel.startsWith('/logos/') || rel === '/app.js' || rel === '/engine.js' || rel === '/video.js');
   const head = {
     'Content-Type': type, 'ETag': etag, 'X-Content-Type-Options': 'nosniff',
     'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : isImage ? 'public, max-age=86400' : 'no-cache',
@@ -470,7 +471,7 @@ async function serveStatic(req, res, p, url) {
 //    while the scripts are still downloading, instead of after them
 let pageCache = null;
 async function renderPage() {
-  const names = ['index.html', 'engine.js', 'app.js'];
+  const names = ['index.html', 'engine.js', 'app.js', 'video.js'];
   const sts = await Promise.all(names.map(n => fs.promises.stat(path.join(PUB, n))));
   const logosJson = JSON.stringify(findLogos());
   const sig = sts.map(s => s.size + '-' + Math.round(s.mtimeMs)).join('|') + '|' + logosJson;
@@ -479,7 +480,7 @@ async function renderPage() {
   let html = await fs.promises.readFile(path.join(PUB, 'index.html'), 'utf8');
   html = html.replace('<script src="engine.js"></script>', `<script src="engine.js?v=${ver(1)}"></script>`)
     .replace('<script src="app.js"></script>', `<script src="app.js?v=${ver(2)}"></script>`);
-  const boot = '<script>window.IFL_BOOT={t0:Date.now(),logos:' + logosJson.replace(/</g, '\\u003c') +
+  const boot = '<script>window.IFL_BOOT={t0:Date.now(),video:"video.js?v=' + ver(3) + '",logos:' + logosJson.replace(/</g, '\\u003c') +
     ",state:fetch('/api/state',{cache:'no-store'}).then(function(r){r.t1=Date.now();return r},function(){return null})};</script>";
   html = html.replace('</title>', '</title>\n' + boot);
   const buf = Buffer.from(html);
@@ -635,6 +636,11 @@ const admin = {
     touch();
     return { ok: true };
   },
+  deleteVideo: b => {
+    const season = b && +b.season, gid = b && String(b.gid || '');
+    if (!videos.remove(season, gid)) throw new Error('No saved video for that game.');
+    return { ok: true };
+  },
   resetLeague: b => {
     if (!b || b.confirm !== 'RESET') throw new Error('Type RESET to confirm.');
     let at = b.startAt ? +b.startAt : null;
@@ -649,7 +655,7 @@ const admin = {
 };
 
 // ------------------------------------------------------------------ public API (read-only, see API.md)
-const publicApi = require('./api.js')({ IFL, getDb: () => db, liveGame, estimateEnd, findLogos });
+const publicApi = require('./api.js')({ IFL, getDb: () => db, liveGame, estimateEnd, findLogos, videos });
 
 // ------------------------------------------------------------------ server
 const server = http.createServer(async (req, res) => {
@@ -672,6 +678,21 @@ const server = http.createServer(async (req, res) => {
       // an archived season never changes, so the browser can keep it and just ask "still the same?"
       return h ? sendJSON(req, res, h, { etag: 'W/"s' + h.number + '-' + h.endedAt + '"', key: 'hist|' + h.number + '|' + h.endedAt }) : send(res, 404, { error: 'No such season' });
     }
+    // PUT /api/admin/video/<season>/<game>?w=&h=&fps=&seconds=&codec=   the body is the MP4 file
+    const vm = p.match(/^\/api\/admin\/video\/(\d+)\/([A-Za-z0-9_-]+)$/);
+    if (vm && req.method === 'PUT') {
+      const ip = req.socket.remoteAddress || '?';
+      const no = (code, msg) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Connection': 'close', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ error: msg }), () => req.destroy()); };
+      if (rateLimited(ip)) return no(429, 'Too many wrong passwords. Try again in a minute.');
+      if (!checkPassword(req.headers['x-admin-key'])) { noteFail(ip); return no(401, 'Wrong admin password.'); }
+      const season = +vm[1], gid = vm[2].toUpperCase();
+      const S = db.season && db.season.number === season ? db.season : db.history.find(h => h.number === season);
+      const g = S && S.games.find(x => x.gid.toUpperCase() === gid);
+      if (!g) return no(404, 'No game ' + gid + ' in season ' + season + '.');
+      if (!g.result || (S === db.season && g.airStart != null && g.airStart + (g.dur || 0) > Date.now())) return no(409, 'That game has not finished airing, so it has no video yet.');
+      try { const v = await videos.receive(req, season, gid, url.searchParams); return send(res, 200, { ok: true, video: { season: v.season, gid: v.gid, bytes: v.bytes } }); }
+      catch (e) { return no(e.status || 500, e.message); }
+    }
     if (p.startsWith('/api/admin/') && req.method === 'POST') {
       const ip = req.socket.remoteAddress || '?';
       if (rateLimited(ip)) return send(res, 429, { error: 'Too many wrong passwords. Try again in a minute.' });
@@ -691,6 +712,7 @@ const server = http.createServer(async (req, res) => {
     send(res, 500, { error: 'Server error' });
   }
 });
+server.requestTimeout = 30 * 60 * 1000; // a saved video can be several hundred MB; headers still have to arrive within the normal 60s
 server.listen(PORT, HOST, () => {
   console.log(`International Football League is live on http://localhost:${PORT}`);
   const lan = Object.values(os.networkInterfaces()).flat().filter(a => a && a.family === 'IPv4' && !a.internal).map(a => `http://${a.address}:${PORT}`);

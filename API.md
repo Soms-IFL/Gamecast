@@ -23,6 +23,8 @@ A public, read-only JSON API for the league. It runs inside the normal server, s
 | `GET /api/v1/games/{id}` | One game (`W1G1`, `P-SF1`, `P-SF2`, `P-F` for the IFL Bowl). Content depends on its status, see below. |
 | `GET /api/v1/games/{id}/plays` | Play-by-play, oldest first. Supports polling with `?since=`. |
 | `GET /api/v1/games/{id}?play=N` | The game as it stood after play N: score, situation, line score, win probability, box score, that play and the next. For replay scrubbing. |
+| `GET /api/v1/games/{id}/video` | The saved replay video (MP4), if one has been saved on the server. Supports `Range` (seeking) and `?download=1`. See [Videos](#videos). |
+| `GET /api/v1/videos` | Every saved video, with size, quality and a link. |
 | `GET /api/v1/games/{id}/timeline` | One row per play (clock, score, win probability, scoring team, when it aired) plus quarter starts and scoring plays: everything needed to draw a scrubber. |
 | `GET /api/v1/games/live/stream`, `GET /api/v1/games/{id}/stream` | Live push stream (Server-Sent Events) of plays, scores and the final. See [Live streams](#live-streams-server-sent-events). |
 | `GET /api/v1/players/{id}` | One player (`MIS-QB1`): team, rating, age, injury, season stats, and `career` (every season, totals, championships). Works for retired players too. |
@@ -99,6 +101,17 @@ Every game can be scrubbed play by play, the same way the site's replay slider d
 - `GET /api/v1/games/W5G1/timeline` returns `plays` (how many can be scrubbed), `quarters` (`{ quarter, firstPlay }`), `scoringPlays` (play numbers) and `timeline`: for each play `n`, `quarter`, `clock` (before the snap), `kind`, `banner`, `possession`, `scoringTeam`, `score` after it, the home team's `winProbability` after it, and `airedAtMs` (milliseconds after kickoff when it finished airing).
 - `GET /api/v1/games/W5G1?play=104` returns the game after 104 plays: `at` (`play`, `of`, `playsAvailable`, `clamped`), `score`, `situation`, `quarters`, `winProbability`, `play` (the one just run), `next` (the one coming up) and `box`. `?play=0` is kickoff.
 - A game on air can only be scrubbed up to its last aired play: `plays` grows as it airs, `total` and `at.of` stay `null`, and asking for more returns the latest play with `clamped: true`. A game that hasn't started returns an empty timeline, and `?play=` returns `409`.
+
+### Videos
+
+A replay can be turned into a full-quality MP4 (1080p/60 by default, up to 4K/60), with the broadcast graphics: scoreboard, field, down markers, touchdown and penalty cards, halftime and final cards, intro. The video is **rendered in the browser** of whoever asks for it (on the site: open a replay and choose **⬇ Video**), because the server has no video software. An **admin** can tick *Also save this video on the server*; from then on the video is available to everyone, including through the API:
+
+- `GET /api/v1/games/W5G1/video` streams the MP4 (`Content-Type: video/mp4`, `Accept-Ranges: bytes`, so players can seek). Add `?download=1` to make a browser save it instead of playing it, and `?season=N` for an archived season. `HEAD` works too and returns the size.
+- If nothing is saved for that game the reply is `404` with an explanation; a game that has not finished returns `409` (no spoilers).
+- `GET /api/v1/games/{id}` has a `video` field once a video exists: `{ available, url, downloadUrl, bytes, width, height, fps, seconds, codec, savedAt }`, otherwise `null`.
+- `GET /api/v1/videos` lists every saved video (`?season=N`, `?limit=`), newest season first, with the teams, score, size, quality and links, plus the total size on disk.
+
+The `video` URL works directly in a `<video src>` tag, a Discord embed, or a download link. CORS is open and responses are cached for five minutes.
 
 ### `/players/former`
 

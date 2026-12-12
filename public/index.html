@@ -506,6 +506,22 @@ svg.wp{display:block;width:100%;height:170px}
 .pic .s{font-family:"Barlow Condensed";font-weight:800;font-size:17px;color:var(--muted)}
 .legend{font-size:11.5px;color:var(--muted);padding:8px 6px 0}
 #standings,#histSeasonBody .sgrid > div,#formerBody{container-type:inline-size}
+/* ---------- replay video dialog */
+dialog.vdlg{border:1px solid var(--border-2);background:var(--surface);color:var(--text);border-radius:var(--r);padding:0;width:min(540px,calc(100vw - 24px));box-shadow:0 24px 70px rgba(0,0,0,.55)}
+dialog.vdlg::backdrop{background:rgba(0,0,0,.62)}
+.vhd{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--border)}
+.vhd h3{margin:0;font-weight:900;font-size:14px;letter-spacing:.5px;text-transform:uppercase}
+.vhd .iconx{border:0;background:none;color:var(--muted);font-size:17px;cursor:pointer;width:34px;height:34px;border-radius:var(--r-s)}
+.vhd .iconx:hover{background:var(--surface-2);color:var(--text)}
+.vbody{padding:14px 16px;display:grid;gap:12px}
+.vbody select{width:100%}
+.vsaved{border:1px solid var(--border-2);border-left:4px solid var(--good);background:var(--surface-2);padding:10px 12px;border-radius:var(--r-s);font-size:13px}
+.vsaved a,#adminVideos a{font-weight:800;color:var(--link)}
+.vchk{display:flex;gap:9px;align-items:flex-start;margin-top:12px;font-size:12.5px;color:var(--text-2)}
+.vchk input{margin-top:2px}
+.vbar{height:10px;background:var(--surface-3);border-radius:5px;overflow:hidden}
+.vbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s}
+.vft{display:flex;gap:8px;justify-content:flex-end;padding:12px 16px;border-top:1px solid var(--border)}
 /* ---------- retired & former players */
 .fctl{display:flex;gap:10px 14px;align-items:flex-end;flex-wrap:wrap;padding:12px 16px}
 .fctl label{display:flex;flex-direction:column;gap:4px}
@@ -739,6 +755,7 @@ input[type=number],input[type=password],input[type=time],input[type=date],input[
             </div>
             <span class="muted" id="eta"></span>
             <div class="spacer"></div>
+            <button class="btn" id="btnVideo" title="Render this game as a video file you can keep">⬇ Video</button>
             <button class="btn" id="btnSimEnd">Skip to End</button>
           </div>
         </div>
@@ -823,6 +840,21 @@ input[type=number],input[type=password],input[type=time],input[type=date],input[
 </main>
 <div class="theater hide" id="theater"><button class="fsclose" id="theaterClose" aria-label="Exit fullscreen">✕</button><div class="theaterstage" id="theaterStage"></div></div>
 <canvas id="confetti" class="hide"></canvas>
+<dialog class="vdlg" id="videoDlg" aria-labelledby="vTitle">
+  <div class="vhd"><h3 id="vTitle">Download replay video</h3><span class="muted" id="vGame"></span><span style="flex:1"></span><button class="iconx" id="vX" aria-label="Close">✕</button></div>
+  <div class="vbody">
+    <div class="vsaved hide" id="vSaved"></div>
+    <div id="vForm">
+      <label class="lbl" for="vQuality">Quality</label>
+      <select id="vQuality"></select>
+      <div class="muted" id="vEst" style="margin-top:6px;font-size:12.5px"></div>
+      <label class="vchk hide" id="vSaveRow"><input type="checkbox" id="vSave"> <span>Also save this video on the server (admin), so everyone can download it instantly and the API can serve it</span></label>
+    </div>
+    <div id="vProg" class="hide"><div class="vbar"><i id="vFill"></i></div><div class="muted" id="vProgTxt" style="margin-top:6px;font-size:12.5px"></div></div>
+    <div class="msg" id="vMsg"></div>
+  </div>
+  <div class="vft"><button class="btn" id="vCancel">Close</button><button class="btn primary" id="vStart">Render &amp; download</button></div>
+</dialog>
 
 <script src="engine.js"></script>
 <script src="app.js"></script>

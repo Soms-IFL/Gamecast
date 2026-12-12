@@ -1148,7 +1148,7 @@ function updateButtons() {
   const over = !P || P.done;
   $('#btnPlay').textContent = P && !P.paused && !over ? '⏸ Pause' : '▶ Play';
   $('#btnPlay').disabled = !local || over; $('#btnStep').disabled = !local || over; $('#btnSimEnd').disabled = !local || over;
-  $('#btnPrev').disabled = !local || P.idx === 0;
+  $('#btnPrev').disabled = !local || P.idx === 0; $('#btnVideo').disabled = !local;
   if (over) $('#eta').textContent = '';
 }
 
@@ -1251,6 +1251,115 @@ document.addEventListener('keydown', e => {
   if (e.code === 'ArrowRight') $('#btnStep').click();
   if (e.code === 'ArrowLeft' && view === 'game') $('#btnPrev').click();
 });
+// ---------------------------------------------------------------- download replay video
+// The video is rendered in the browser (see video.js, loaded only when this is first opened): it replays the same game frame
+// by frame, faster than real time, and writes an MP4. An admin can also save the result on the server for everybody.
+const VideoUI = (() => {
+  const dlg = $('#videoDlg'), byId = id => document.getElementById(id);
+  let abortCtl = null, busy = false, blobUrl = null, presets = [], job = null, wakeLock = null;
+  const loadLib = () => window.IFLVideo ? Promise.resolve() : new Promise((res, rej) => { const el2 = document.createElement('script'); el2.src = (window.IFL_BOOT && IFL_BOOT.video) || 'video.js'; el2.onload = res; el2.onerror = () => rej(new Error('Could not load the video exporter.')); document.head.appendChild(el2); });
+  const mb = n => n <= 0 ? '0 MB' : n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : Math.max(1, Math.round(n / 1e6)) + ' MB';
+  const clock = sec => { sec = Math.max(0, Math.round(sec)); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
+  const say = (text, kind) => { const m = byId('vMsg'); m.className = 'msg' + (kind ? ' ' + kind : ''); m.innerHTML = text || ''; };
+  function jobFromPlayer() {
+    const o = P.o, sn = (/^Season (\d+)/.exec(o.label || '') || [])[1];
+    return { gid: o.gid, home: o.home, away: o.away, seed: o.seed, playoff: !!o.playoff, out: o.out || [], venue: o.venue, rosters: o.rosters || curRosters(), stage: P.stage, logos: LOGOS,
+      caption: o.mode === 'exh' ? 'Exhibition' : (o.label || '').split(' · ').slice(0, 2).join(' · '), seasonLabel: sn ? 'Season ' + sn : '', season: o.mode === 'exh' || !o.gid || !sn ? null : +sn };
+  }
+  function fileName(preset) {
+    const a = teamById(job.away).abbr, h = teamById(job.home).abbr;
+    return job.season ? `IFL-S${job.season}-${job.gid}-${a}-at-${h}-${preset.id}.mp4` : `IFL-exhibition-${a}-at-${h}-${preset.id}.mp4`;
+  }
+  function pick() { return presets.find(p => p.id === byId('vQuality').value) || presets[0]; }
+  function showEstimate() {
+    const p = pick(); if (!p) { byId('vEst').textContent = ''; return; }
+    const e = IFLVideo.estimate(job, p);
+    byId('vEst').innerHTML = `About <b>${clock(e.seconds)}</b> of video (${p.width}×${p.height}, ${p.fps} fps, ${esc(p.codecName)}). Up to roughly ${mb(e.bytes)}, usually well under that. It renders faster than real time, so the whole game usually takes a minute or two.`;
+  }
+  function setBusy(on) {
+    busy = on;
+    byId('vForm').classList.toggle('hide', on); byId('vSaved').classList.add('hide');
+    byId('vProg').classList.toggle('hide', !on); byId('vStart').classList.toggle('hide', on);
+    byId('vCancel').textContent = on ? 'Cancel' : 'Close';
+    window.onbeforeunload = on ? () => 'A video is still being made.' : null;
+    if (on) { try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(l => { wakeLock = l; }).catch(() => {}); } catch (e) {} }
+    else { try { if (wakeLock) wakeLock.release(); } catch (e) {} wakeLock = null; }
+  }
+  function progress(pct, text) { byId('vFill').style.width = pct.toFixed(1) + '%'; byId('vProgTxt').textContent = text; }
+  function upload(blob, info, preset) {
+    return new Promise((res, rej) => {
+      const x = new XMLHttpRequest(), q = `w=${info.width}&h=${info.height}&fps=${info.fps}&seconds=${info.seconds.toFixed(2)}&codec=${encodeURIComponent(info.codec)}`;
+      x.open('PUT', `/api/admin/video/${job.season}/${encodeURIComponent(job.gid)}?${q}`);
+      x.setRequestHeader('X-Admin-Key', adminKey || ''); x.setRequestHeader('Content-Type', 'video/mp4');
+      x.upload.onprogress = e => { if (e.lengthComputable) progress(e.loaded / e.total * 100, `Saving on the server… ${mb(e.loaded)} of ${mb(e.total)}`); };
+      x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {} if (x.status === 200) res(j); else rej(new Error(j.error || 'The server said no (' + x.status + ').')); };
+      x.onerror = () => rej(new Error('The upload to the server failed (connection lost).'));
+      x.send(blob);
+    });
+  }
+  async function start() {
+    const preset = pick(); if (!preset || busy) return;
+    store.set('ifl-vq', preset.id);
+    const wantSave = byId('vSave').checked && !byId('vSaveRow').classList.contains('hide');
+    abortCtl = new AbortController(); say(''); setBusy(true); progress(0, 'Getting ready…');
+    try {
+      const r = await IFLVideo.exportVideo(Object.assign({}, job, { preset, signal: abortCtl.signal, onProgress: p => progress(p.frame / p.frames * 100, `Rendering ${Math.round(p.frame / p.frames * 100)}% · ${clock(p.rendered)} of ${clock(p.seconds)} · ${Math.round(p.fps)} frames/s · about ${p.eta < 90 ? Math.max(1, Math.round(p.eta)) + ' s' : clock(p.eta)} left · ${mb(p.bytes)}`) }));
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      blobUrl = URL.createObjectURL(r.blob);
+      const name = fileName(preset), a = document.createElement('a'); a.href = blobUrl; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      progress(100, ''); byId('vProg').classList.add('hide');
+      let msg = `Done: <b>${esc(name)}</b> (${mb(r.blob.size)}, ${clock(r.info.seconds)}, ${esc(r.info.codec)}). It should be in your downloads. <a href="${blobUrl}" download="${esc(name)}">Download it again</a>.`;
+      say(msg, 'ok');
+      if (wantSave) {
+        byId('vProg').classList.remove('hide'); progress(0, 'Saving on the server…');
+        try { await upload(r.blob, r.info, preset); say(msg + ' It is now saved on the server too: everyone can download it, and the API serves it.', 'ok'); }
+        catch (e) { say(msg + ' <span class="msg err">Saving it on the server failed: ' + esc(e.message) + '</span>', 'ok'); }
+        byId('vProg').classList.add('hide');
+      }
+    } catch (e) {
+      byId('vProg').classList.add('hide');
+      say(e && e.name === 'AbortError' ? 'Cancelled.' : esc((e && e.message) || 'The video could not be made.'), e && e.name === 'AbortError' ? '' : 'err');
+    } finally { setBusy(false); byId('vForm').classList.remove('hide'); byId('vCancel').textContent = 'Close'; }
+  }
+  async function open() {
+    if (!P || P.o.mode === 'live' || busy) return;
+    job = jobFromPlayer();
+    const A = teamById(job.away), H = teamById(job.home);
+    byId('vGame').textContent = `${A.abbr} @ ${H.abbr}`;
+    say(''); byId('vSaved').classList.add('hide'); byId('vProg').classList.add('hide'); byId('vForm').classList.remove('hide'); byId('vStart').classList.remove('hide'); byId('vStart').disabled = true; byId('vCancel').textContent = 'Close';
+    byId('vSaveRow').classList.toggle('hide', !(adminKey && job.season && job.gid)); byId('vSave').checked = false;
+    byId('vQuality').innerHTML = '<option>Checking what this computer can encode…</option>'; byId('vEst').textContent = '';
+    if (!dlg.open) dlg.showModal();
+    if (!window.isSecureContext || typeof VideoEncoder === 'undefined') {
+      byId('vQuality').innerHTML = '<option>Not available</option>';
+      say(!window.isSecureContext ? 'Video export needs a secure connection (https://, or http://localhost). Open the site over https to use it.' : 'This browser cannot encode video. Use a current Chrome, Edge, Safari or Firefox.', 'err'); return;
+    }
+    try { await loadLib(); presets = await IFLVideo.availablePresets(); } catch (e) { say(esc(e.message), 'err'); return; }
+    if (!presets.length) { byId('vQuality').innerHTML = '<option>Not available</option>'; say('This computer cannot encode video in any of the supported formats.', 'err'); return; }
+    const want = store.get('ifl-vq') || IFLVideo.DEFAULT_PRESET;
+    byId('vQuality').innerHTML = presets.map(p => `<option value="${p.id}">${p.label}</option>`).join('');
+    byId('vQuality').value = presets.some(p => p.id === want) ? want : (presets.find(p => p.id === IFLVideo.DEFAULT_PRESET) || presets[presets.length - 1]).id;
+    byId('vStart').disabled = false; showEstimate();
+    // already saved on the server? then there is nothing to render
+    if (job.season && job.gid) {
+      try {
+        const r = await fetch(`/api/v1/videos?season=${job.season}&limit=500`, { cache: 'no-store' }), list = r.ok ? (await r.json()).videos : [], me = list.find(x => x.game.toUpperCase() === String(job.gid).toUpperCase());
+        if (me && !busy && dlg.open) {
+          const box = byId('vSaved');
+          box.innerHTML = `A video of this game is already saved on the server (${mb(me.bytes)}, ${me.height}p${me.fps}). <a href="${me.downloadUrl}" download>Download it now</a>, or render a new one below.`; box.classList.remove('hide');
+        }
+      } catch (e) {}
+    }
+  }
+  function close() { if (busy && abortCtl) abortCtl.abort(); if (dlg.open) dlg.close(); }
+  byId('vQuality').onchange = showEstimate; byId('vStart').onclick = start; byId('vX').onclick = close;
+  byId('vCancel').onclick = () => { if (busy && abortCtl) abortCtl.abort(); else close(); };
+  dlg.addEventListener('close', () => { if (busy && abortCtl) abortCtl.abort(); if (blobUrl) { const u = blobUrl; blobUrl = null; setTimeout(() => URL.revokeObjectURL(u), 60000); } });
+  dlg.addEventListener('cancel', e => { if (busy) { e.preventDefault(); } }); // Esc while rendering does nothing: use Cancel
+  return { open };
+})();
+$('#btnVideo').onclick = () => VideoUI.open();
+
 function watchLocal(g, mode, label, rosters) {
   followLive = false;
   showView('game');
@@ -2061,6 +2170,19 @@ function wireStadiumAdmin(act) {
     act(() => adminCall('stadiums', { stadiums, homeAt }), 'Stadiums saved. Upcoming games now use them.');
   };
 }
+// replay videos an admin saved on the server (made with ⬇ Video on any replay)
+async function adminVideosCard(act) {
+  const box = $('#adminVideos'); if (!box) return;
+  let data; try { const r = await fetch('/api/v1/videos?limit=500', { cache: 'no-store' }); data = await r.json(); } catch (e) { box.innerHTML = '<div class="hd"><h3>Saved videos</h3></div><div class="empty">Could not load the list.</div>'; return; }
+  if (!$('#adminVideos')) return;
+  const mb = n => n <= 0 ? '0 MB' : n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : Math.max(1, Math.round(n / 1e6)) + ' MB';
+  const rows = data.videos.map(v => `<tr><td class="l">S${v.season} · ${esc(v.label || v.game)}</td><td class="l">${v.away ? esc(v.away.abbr) + ' @ ' + esc(v.home.abbr) : esc(v.game)}${v.score ? ' <span class="muted">' + v.score.away + '–' + v.score.home + '</span>' : ''}</td><td>${v.height ? v.height + 'p' + (v.fps || '') : ''}</td><td>${mb(v.bytes)}</td><td>${v.seconds ? Math.floor(v.seconds / 60) + ':' + String(Math.round(v.seconds % 60)).padStart(2, '0') : ''}</td><td class="l"><a href="${v.downloadUrl}" download>Download</a> · <a href="#" class="vdel" data-s="${v.season}" data-g="${esc(v.game)}" style="color:var(--bad)">Delete</a></td></tr>`).join('');
+  box.innerHTML = `<div class="hd"><h3>Saved videos</h3><span class="muted" style="font-size:12.5px">${data.total} saved · ${mb(data.totalBytes)} on disk</span></div>` + (data.total
+    ? `<div class="tblscroll"><table class="t"><tr><th style="text-align:left">Game</th><th style="text-align:left">Teams</th><th>Quality</th><th>Size</th><th>Length</th><th style="text-align:left"></th></tr>${rows}</table></div>`
+    : '<div class="empty">No videos saved yet. Open any replay, choose <b>⬇ Video</b>, render it, and tick “Also save this video on the server”. Everyone can then download it instantly and the API serves it.</div>')
+    + '<div class="muted" style="padding:8px 16px 14px;font-size:12px">Videos are stored in the data folder under <code>videos/</code>. Delete the ones you do not need to free the space.</div>';
+  box.querySelectorAll('.vdel').forEach(a => a.onclick = e => { e.preventDefault(); if (confirm('Delete the saved video for ' + a.dataset.g + ' (season ' + a.dataset.s + ')? Anyone can still render it again.')) act(() => adminCall('deleteVideo', { season: +a.dataset.s, gid: a.dataset.g }), 'Video deleted.'); });
+}
 function renderAdmin() {
   const body = $('#adminBody');
   if (!NET.online) { body.innerHTML = offlineNote(); return; }
@@ -2147,6 +2269,7 @@ function renderAdmin() {
   </div>
   </div>
   ${stadiumAdminHTML()}
+  <div class="card panel" id="adminVideos" style="margin-top:12px"><div class="hd"><h3>Saved videos</h3></div><div class="empty">Loading…</div></div>
   <p class="msg ${adminMsg && adminMsg.err ? 'err' : 'ok'}" id="adminMsg">${adminMsg ? esc(adminMsg.text) : ''}</p>`;
   // mirrors the server's calendar: regular weeks spread over the first days, semis on the second-to-last day, IFL Bowl on the last
   const preview = () => {
@@ -2206,6 +2329,7 @@ function renderAdmin() {
     btn.onclick = () => act(() => adminCall('seasonStart', { startDate: dateEl.value }), r => `Season start moved to ${fmtWhen(r.firstGame)}.${r.paused ? ' The schedule is paused, so games will be timed when you resume it.' : ''}`);
   }
   wireStadiumAdmin(act);
+  adminVideosCard(act);
   $('#btnSave').onclick = () => act(() => adminCall('settings', { dailyStart: $('#sDaily').value, seasonDays: +$('#sDays').value, gapMin: +$('#sGap').value, breakDays: +$('#sBreak').value, autoNext: $('#sAuto').checked }), 'Schedule saved and games rescheduled.');
 }
 
