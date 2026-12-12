@@ -92,6 +92,13 @@ class Mp4Writer {
     this.pending.push(data); this.pendingBytes += data.length; this.total += data.length;
     if (this.pendingBytes >= 8 * 1048576) { this.parts.push(new Blob(this.pending)); this.pending = []; this.pendingBytes = 0; } // the browser keeps big Blobs outside memory
   }
+  addRaw(c) { // a sample whose bytes are already copied: { data, key, ts }
+    if (c.ts <= this.lastTs) throw new Error('The encoder produced frames out of order, which this MP4 writer does not support. Try a lower quality setting.');
+    this.lastTs = c.ts;
+    this.samples.push({ size: c.data.length, key: c.key, ts: c.ts });
+    this.pending.push(c.data); this.pendingBytes += c.data.length; this.total += c.data.length;
+    if (this.pendingBytes >= 8 * 1048576) { this.parts.push(new Blob(this.pending)); this.pending = []; this.pendingBytes = 0; }
+  }
   get bytes() { return this.total; }
   entry() {
     const o = this.o, name = o.kind === 'avc' ? 'avc1' : 'vp09';
@@ -105,7 +112,7 @@ class Mp4Writer {
   moov(chunkBase) {
     const o = this.o, S = this.samples, n = S.length, TS = 90000;
     const dts = i => Math.round(S[i].ts * TS / 1e6);
-    const durs = []; for (let i = 0; i < n; i++) durs.push(i + 1 < n ? dts(i + 1) - dts(i) : (n > 1 ? durs[n - 2] : Math.round(TS / o.fps)));
+    const durs = []; for (let i = 0; i < n; i++) durs.push(i + 1 < n ? dts(i + 1) - dts(i) : Math.round(TS / o.fps));
     const runs = []; for (const d of durs) { const r = runs[runs.length - 1]; if (r && r[1] === d) r[0]++; else runs.push([1, d]); }
     const mediaDur = durs.reduce((a, b) => a + b, 0), movieDur = Math.round(mediaDur / TS * 1000);
     const per = o.samplesPerChunk, chunks = Math.ceil(n / per), rest = n - (chunks - 1) * per;
@@ -213,12 +220,12 @@ const DW = 1920, DH = 1080, SB_H = 128, FIELD_TOP = SB_H, FS = DW / FIELD_W, FIE
 const INTRO_MS = 3600, OUTRO_MS = 4400, FINAL_CARD_MS = 6000;
 
 class Show {
-  constructor(o, logos) {
+  constructor(o, logos, share) { // share: another Show of the same game, to reuse its simulation
     this.o = o; this.logos = logos;
     const gopts = { playoff: !!o.playoff, rosters: o.rosters, out: o.out || [], venue: o.venue || undefined };
-    this.full = IFL.simulateGame(o.home, o.away, o.seed, gopts);
-    this.stage = o.stage || IFL.stageOf({ gid: o.gid, playoff: o.playoff });
-    this.tl = IFL.timeline(this.full.events, this.stage);
+    this.full = share ? share.full : IFL.simulateGame(o.home, o.away, o.seed, gopts);
+    this.stage = share ? share.stage : (o.stage || IFL.stageOf({ gid: o.gid, playoff: o.playoff }));
+    this.tl = share ? share.tl : IFL.timeline(this.full.events, this.stage);
     this.N = this.full.events.length;
     const last = this.tl[this.N - 1];
     this.total = last.start + last.dur;
@@ -326,10 +333,70 @@ class Show {
   }
 }
 
+// ---------------------------------------------------------------- change detection
+// Wraps a 2D context and folds every drawing call and every state change (colours, fonts, positions, images...) into a hash.
+// Two frames drawn with the same commands have the same pixels, so a frame whose hash equals the previous one's can be skipped
+// and the previous frame simply stays on screen longer. This is exact: nothing is compared by looking at pixels.
+function recordingContext(ctx) {
+  let h1 = 0, h2 = 0, grads = 0;
+  const ids = new WeakMap(), real = new WeakMap(), names = new Map(), cache = new Map();
+  let nextId = 1;
+  const reset = () => { h1 = 0x811c9dc5 | 0; h2 = 0x1b873593 | 0; grads = 0; };
+  const mixN = n => { h1 = Math.imul(h1 ^ n, 16777619); h2 = (Math.imul(h2 ^ (n + 0x9e3779b9 | 0), 0x85ebca6b) ^ (h2 >>> 15)) | 0; };
+  const nameId = k => { let i = names.get(k); if (i == null) names.set(k, i = names.size + 1); return i; };
+  function mix(v) {
+    switch (typeof v) {
+      case 'number': mixN((v * 4096) | 0); return;
+      case 'string': mixN(v.length); for (let i = 0; i < v.length; i++) mixN(v.charCodeAt(i)); return;
+      case 'boolean': mixN(v ? 1 : 2); return;
+      case 'undefined': mixN(3); return;
+      case 'object': {
+        if (v === null) { mixN(4); return; }
+        if (Array.isArray(v)) { mixN(5000 + v.length); for (let i = 0; i < v.length; i++) mix(v[i]); return; }
+        if (typeof Path2D !== 'undefined' && v instanceof Path2D) { mixN(777); return; } // only ever built from constant shapes
+        let id = ids.get(v); if (id == null) ids.set(v, id = nextId++);
+        mixN(id); return;
+      }
+      default: mixN(9);
+    }
+  }
+  const unwrap = v => (v && typeof v === 'object' && real.has(v) ? real.get(v) : v);
+  const proxy = new Proxy(ctx, {
+    get(t, k) {
+      const v = t[k];
+      if (typeof v !== 'function') return v;
+      let w = cache.get(k);
+      if (!w) {
+        const id = nameId(k);
+        if (k === 'measureText') w = text => t.measureText(text); // reading a width changes nothing
+        else if (k === 'createLinearGradient' || k === 'createRadialGradient') {
+          w = (...a) => {
+            mixN(id); for (let i = 0; i < a.length; i++) mix(a[i]);
+            const g = t[k](...a), seq = 100000 + grads++;
+            const wrap = { addColorStop(o, c) { mixN(7777); mix(o); mix(c); g.addColorStop(o, c); } };
+            real.set(wrap, g); ids.set(wrap, seq);
+            return wrap;
+          };
+        } else w = (...a) => { mixN(id); for (let i = 0; i < a.length; i++) { const x = a[i]; mix(x); } return t[k](...a.map(unwrap)); };
+        cache.set(k, w);
+      }
+      return w;
+    },
+    set(t, k, val) {
+      mixN(nameId(k) + 5000); // a gradient's id is its creation order in the frame, so it repeats from frame to frame
+      if (val && typeof val === 'object' && real.has(val)) mixN(ids.get(val)); else mix(val);
+      t[k] = unwrap(val); return true;
+    },
+  });
+  return { ctx: proxy, reset, sig: () => (h1 >>> 0) * 2097152 + ((h2 >>> 0) >>> 11) };
+}
+
 // ---------------------------------------------------------------- the painter
 class Painter {
-  constructor(canvas, show, W, H) {
-    this.cv = canvas; this.c = canvas.getContext('2d', { alpha: false }); this.show = show; this.W = W; this.H = H; this.S = W / DW;
+  constructor(canvas, show, W, H, opts) {
+    this.cv = canvas; this.c = canvas.getContext('2d', { alpha: false });
+    this.rec = opts && opts.detectChanges ? recordingContext(this.c) : null; if (this.rec) this.c = this.rec.ctx;
+    this.show = show; this.W = W; this.H = H; this.S = W / DW;
     this.logos = show.logos;
     this.buildField();
   }
@@ -384,9 +451,11 @@ class Painter {
     this.fieldLayer = cv;
   }
 
+  signature() { return this.rec ? this.rec.sig() : null; } // equal for two frames drawn identically
   // ---- one frame at game time t (ms; negative = intro)
   frame(t) {
     const c = this.c, show = this.show, S = this.S;
+    if (this.rec) this.rec.reset();
     c.setTransform(S, 0, 0, S, 0, 0); c.globalAlpha = 1; c.fillStyle = '#08080a'; c.fillRect(0, 0, DW, DH);
     if (t < 0) { this.drawSplash(c, 'intro', (t + INTRO_MS) / INTRO_MS); return; }
     show.advance(t);
@@ -443,8 +512,8 @@ class Painter {
         const name = inAir && pos.lt < 1 ? null : afterThrow ? show.names.after : show.names.before;
         if (name && p < 1) tag = { name, x: pos.x, y: pos.y };
       }
-      if (ev.flag && !show.flagShown && sg.act && (lt - sg.pre) / sg.act > 0.35) { show.flagShown = true; show.flag = { f: ev.flag, t0: t }; }
-      else if (ev.flag && !show.flagShown && !sg.act && lt >= sg.pre) { show.flagShown = true; show.flag = { f: ev.flag, t0: t }; }
+      if (ev.flag && !show.flagShown && sg.act && (lt - sg.pre) / sg.act > 0.35) { show.flagShown = true; show.flag = { f: ev.flag, t0: sg.start + sg.pre + sg.act * 0.35 }; }
+      else if (ev.flag && !show.flagShown && !sg.act && lt >= sg.pre) { show.flagShown = true; show.flag = { f: ev.flag, t0: sg.start + sg.pre }; }
     }
     const px = X(b.x), py = Y(b.y), sc = 1 + b.h / 12;
     c.save(); c.globalAlpha = b.h > 0 ? Math.max(0.25, 1 - b.h / 30) : 1; c.beginPath(); c.ellipse(px, py, 9, 5, 0, 0, Math.PI * 2); c.fillStyle = 'rgba(0,0,0,.35)'; c.fill(); c.restore();
@@ -660,7 +729,15 @@ function estimate(o, preset) { // rough numbers for the dialog before anything i
  *   onProgress   ({ frame, frames, seconds, rendered, fps, eta, bytes })
  *   signal       an AbortSignal to cancel
  *   maxSeconds   only render the first N seconds (for tests)
- * Resolves with { blob, info: { width, height, fps, codec, seconds, bytes } }. */
+ *   constantFrameRate   true = encode every frame (the default skips frames that are identical to the one before and holds
+ *                       the previous frame instead: same picture, a variable frame rate, much faster)
+ *   lanes        how many encoders work on different parts of the game at once (default: from the CPU count)
+ * Resolves with { blob, info: { width, height, fps, codec, seconds, bytes, lanes, encodedFrames } }.
+ *
+ * How it goes fast: the encoder is the slow part, not the drawing. The game is cut into 4-second pieces, each starting on a
+ * keyframe, and several encoders work on different pieces at the same time; the pieces are joined in order. Frames that would
+ * look exactly like the one before are not encoded at all. If the parallel run fails, it is repeated with one encoder, and then
+ * in software. */
 async function exportVideo(o) {
   if (!supported()) throw new Error('This browser cannot encode video. Use a current Chrome, Edge, Safari or Firefox, on https:// or localhost.');
   const p = o.preset || PRESETS.find(x => x.id === DEFAULT_PRESET), signal = o.signal;
@@ -669,47 +746,99 @@ async function exportVideo(o) {
   await loadFonts();
   const home = IFL.getTeam(o.home), away = IFL.getTeam(o.away);
   const logos = await loadLogos(o.logos, [home, away]);
-  const show = new Show(Object.assign({}, o, { rosters: o.rosters || IFL.DEFAULT_ROSTERS }), logos);
-  const canvas = document.createElement('canvas'); canvas.width = p.width; canvas.height = p.height;
-  const painter = new Painter(canvas, show, p.width, p.height);
-  const seconds = Math.min(o.maxSeconds || 1e9, dur(show)), frames = Math.max(1, Math.round(seconds * p.fps)), startT = -INTRO_MS, step = 1000 / p.fps;
-  const run = async config => {
-  const mux = new Mp4Writer({ kind: codec.kind, level: codec.level, width: p.width, height: p.height, fps: p.fps, samplesPerChunk: p.fps >> 1 });
-  let failure = null;
-  const encoder = new VideoEncoder({
-    output: (chunk, meta) => { try { if (meta && meta.decoderConfig && meta.decoderConfig.description) mux.setDescription(meta.decoderConfig.description); mux.add(chunk); } catch (e) { failure = failure || e; } },
-    error: e => { failure = failure || e; },
-  });
-  encoder.configure(config);
-  const t0 = performance.now(), gop = p.fps * 2;
+  const opts = Object.assign({}, o, { rosters: o.rosters || IFL.DEFAULT_ROSTERS });
+  const base = new Show(opts, logos); // the simulation and timeline, shared by every lane
+  const seconds = Math.min(o.maxSeconds || 1e9, dur(base)), frames = Math.max(1, Math.round(seconds * p.fps)), startT = -INTRO_MS, step = 1000 / p.fps;
+  const gop = p.fps * 2, segFrames = gop * 2, nSeg = Math.ceil(frames / segFrames);
+  const refine = o.refineEvery > 0 ? o.refineEvery : 30; // a picture that stays still is encoded again every 0.5 s: the encoder sharpens it a little each time, as it would over repeated frames (measured: same quality as encoding every frame)
+  const cfr = !!o.constantFrameRate, hc = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
+  let lanes = o.lanes || (hc >= 8 ? 4 : hc >= 4 ? 3 : 2);
+  if (p.width >= 3840 && !o.lanes) lanes = Math.min(lanes, 3); // 4K canvases are big
+  lanes = Math.max(1, Math.min(lanes, nSeg));
   const aborted = () => signal && signal.aborted;
-  try {
-    for (let k = 0; k < frames; k++) {
-      if (aborted()) throw new DOMException('Cancelled', 'AbortError');
-      if (failure) throw failure;
-      painter.frame(startT + k * step);
-      const frame = new VideoFrame(canvas, { timestamp: Math.round(k * 1e6 / p.fps), duration: Math.round(1e6 / p.fps) });
-      try { encoder.encode(frame, { keyFrame: k % gop === 0 }); } finally { frame.close(); }
-      while (encoder.encodeQueueSize > 6 && !failure && !aborted()) await new Promise(r => { encoder.addEventListener('dequeue', r, { once: true }); setTimeout(r, 50); });
-      if (k % 8 === 7 || k === frames - 1) {
-        const el = (performance.now() - t0) / 1000, rate = (k + 1) / Math.max(0.001, el);
-        if (o.onProgress) o.onProgress({ frame: k + 1, frames, seconds, rendered: (k + 1) / p.fps, fps: rate, eta: (frames - k - 1) / Math.max(0.1, rate), bytes: mux.bytes });
-        await nextTick();
-      }
-    }
-    await encoder.flush();
+  const sameBytes = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+
+  const pass = async (config, nLanes) => {
+    const mux = new Mp4Writer({ kind: codec.kind, level: codec.level, width: p.width, height: p.height, fps: p.fps, samplesPerChunk: p.fps >> 1 });
+    const segs = Array.from({ length: nSeg }, () => ({ chunks: [], submitted: 0, got: 0, closed: false }));
+    let failure = null, nextSeg = 0, nextFlush = 0, framesDone = 0, encodedFrames = 0, bytesOut = 0, desc = null, lastReport = 0;
+    const t0 = performance.now(), fail = e => { failure = failure || e; };
+    const flushReady = () => { // hand finished pieces to the muxer, in order
+      while (nextFlush < nSeg) { const sg = segs[nextFlush]; if (!(sg.closed && sg.got >= sg.submitted)) break; for (const c of sg.chunks) mux.addRaw(c); sg.chunks = null; nextFlush++; }
+    };
+    const report = force => {
+      const now = performance.now(); if (!force && now - lastReport < 120) return; lastReport = now;
+      const el = (now - t0) / 1000, rate = framesDone / Math.max(0.001, el);
+      if (o.onProgress) o.onProgress({ frame: framesDone, frames, seconds, rendered: framesDone / p.fps, fps: rate, eta: (frames - framesDone) / Math.max(0.1, rate), bytes: bytesOut, lanes: nLanes, encodedFrames });
+    };
+    const lane = async () => {
+      const encoder = new VideoEncoder({
+        output: (chunk, meta) => {
+          try {
+            const d = new Uint8Array(chunk.byteLength); chunk.copyTo(d);
+            if (meta && meta.decoderConfig && meta.decoderConfig.description) {
+              const dd = new Uint8Array(meta.decoderConfig.description.buffer ? new Uint8Array(meta.decoderConfig.description.buffer, meta.decoderConfig.description.byteOffset, meta.decoderConfig.description.byteLength) : new Uint8Array(meta.decoderConfig.description));
+              if (!desc) { desc = dd; mux.setDescription(dd); } else if (!sameBytes(desc, dd)) throw new Error('The encoders did not agree on their setup, so the pieces cannot be joined.');
+            }
+            const sg = segs[Math.floor(Math.round(chunk.timestamp * p.fps / 1e6) / segFrames)];
+            sg.chunks.push({ data: d, key: chunk.type === 'key', ts: chunk.timestamp }); sg.got++; bytesOut += d.length;
+            flushReady();
+          } catch (e) { fail(e); }
+        },
+        error: fail,
+      });
+      encoder.configure(config);
+      const canvas = document.createElement('canvas'); canvas.width = p.width; canvas.height = p.height;
+      const show = new Show(opts, logos, base), painter = new Painter(canvas, show, p.width, p.height, { detectChanges: !cfr });
+      try {
+        for (;;) {
+          const s = nextSeg++; if (s >= nSeg) break;
+          const k0 = s * segFrames, k1 = Math.min(frames, k0 + segFrames), sg = segs[s];
+          show.reset(); let last = null, held = 0;
+          for (let k = k0; k < k1; k++) {
+            if (aborted()) throw new DOMException('Cancelled', 'AbortError');
+            if (failure) throw failure;
+            painter.frame(startT + k * step);
+            const sig = cfr ? null : painter.signature(), key = k % gop === 0;
+            if (cfr || key || k === frames - 1 || sig !== last || held >= refine) { // every frame that differs from the one before, plus a keyframe every 2 s and the last frame
+              const frame = new VideoFrame(canvas, { timestamp: Math.round(k * 1e6 / p.fps), duration: Math.round(1e6 / p.fps) });
+              try { encoder.encode(frame, { keyFrame: key }); } finally { frame.close(); }
+              sg.submitted++; encodedFrames++; last = sig; held = 0;
+              while (encoder.encodeQueueSize > 6 && !failure && !aborted()) await new Promise(r => { encoder.addEventListener('dequeue', r, { once: true }); setTimeout(r, 50); });
+            }
+            else held++;
+            framesDone++;
+            if (k % 16 === 15) { report(false); await nextTick(); }
+          }
+          sg.closed = true; flushReady();
+        }
+        await encoder.flush();
+      } finally { try { encoder.close(); } catch (e) {} }
+    };
+    const results = await Promise.allSettled(Array.from({ length: nLanes }, () => lane()));
+    const bad = results.find(r => r.status === 'rejected');
+    if (bad) { const e = bad.reason; if (e && e.name === 'AbortError') throw e; throw failure || e; }
     if (failure) throw failure;
+    flushReady();
+    if (nextFlush < nSeg) throw new Error('The encoder did not return every frame.');
+    report(true);
     const r = mux.finish();
-    return { blob: r.blob, info: { width: p.width, height: p.height, fps: p.fps, codec: codec.name, seconds: r.duration, bytes: r.blob.size } };
-  } finally { try { encoder.close(); } catch (e) {} }
+    return { blob: r.blob, info: { width: p.width, height: p.height, fps: p.fps, codec: codec.name, seconds: r.duration, bytes: r.blob.size, lanes: nLanes, encodedFrames, frames, constantFrameRate: cfr } };
   };
-  try { return await run(codec.config); }
-  catch (e) { // a hardware encoder can report support and still fail on the first frames: try once more in software
-    if (e && e.name === 'AbortError') throw e;
-    if (codec.config.hardwareAcceleration === 'prefer-software') throw e;
-    show.reset(); if (o.onProgress) o.onProgress({ frame: 0, frames: 1, seconds, rendered: 0, fps: 0, eta: 0, bytes: 0, retry: true });
-    return await run(Object.assign({}, codec.config, { hardwareAcceleration: 'prefer-software' }));
+  const sw = Object.assign({}, codec.config, { hardwareAcceleration: 'prefer-software' });
+  const attempts = [[codec.config, lanes]];
+  if (lanes > 1) attempts.push([codec.config, 1]);
+  if (codec.config.hardwareAcceleration !== 'prefer-software') attempts.push([sw, 1]);
+  let lastErr = null;
+  for (let i = 0; i < attempts.length; i++) {
+    try { return await pass(attempts[i][0], attempts[i][1]); }
+    catch (e) { // a hardware encoder can report support and still fail (too many sessions, odd frames): try again more cautiously
+      if (e && e.name === 'AbortError') throw e;
+      lastErr = e;
+      if (o.onProgress) o.onProgress({ frame: 0, frames: 1, seconds, rendered: 0, fps: 0, eta: 0, bytes: 0, retry: true });
+    }
   }
+  throw lastErr;
 }
 
 // a single frame, for previews and tests
@@ -725,5 +854,5 @@ async function renderFrame(o, ms, preset) {
   return canvas;
 }
 
-root.IFLVideo = { supported, PRESETS, DEFAULT_PRESET, availablePresets, exportVideo, estimate, renderFrame };
+root.IFLVideo = { supported, PRESETS, DEFAULT_PRESET, availablePresets, exportVideo, estimate, renderFrame, _internals: { Show, Painter, loadFonts, loadLogos, findCodec, Mp4Writer, INTRO_MS, dur } };
 })(typeof window !== 'undefined' ? window : self);

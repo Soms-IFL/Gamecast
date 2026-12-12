@@ -384,8 +384,10 @@ function vtime() {
   P.wall = w;
   return P.vt;
 }
+let exportBusy = false; // a video is being rendered: the player stands still so the browser's time goes to the video
 function frame() {
   if (!P) return;
+  if (exportBusy) { P.anim = { b: setTimeout(frame, 250) }; return; }
   const t = vtime();
   if (t < 0) {
     const left = -t, waiting = P.o.mode !== 'live' && P.paused && P.idx === 0;
@@ -1275,10 +1277,11 @@ const VideoUI = (() => {
   function showEstimate() {
     const p = pick(); if (!p) { byId('vEst').textContent = ''; return; }
     const e = IFLVideo.estimate(job, p);
-    byId('vEst').innerHTML = `About <b>${clock(e.seconds)}</b> of video (${p.width}×${p.height}, ${p.fps} fps, ${esc(p.codecName)}). Up to roughly ${mb(e.bytes)}, usually well under that. It renders faster than real time, so the whole game usually takes a minute or two.`;
+    byId('vEst').innerHTML = `About <b>${clock(e.seconds)}</b> of video (${p.width}×${p.height}, ${p.fps} fps, ${esc(p.codecName)}). Up to roughly ${mb(e.bytes)}, usually well under that. It renders much faster than real time (a whole game usually takes under a minute).`;
   }
   function setBusy(on) {
-    busy = on;
+    busy = on; exportBusy = on; document.documentElement.classList.toggle('exporting', on);
+    if (!on && P) P.wall = performance.now(); // the player picks up from here, it does not jump ahead by the time spent rendering
     byId('vForm').classList.toggle('hide', on); byId('vSaved').classList.add('hide');
     byId('vProg').classList.toggle('hide', !on); byId('vStart').classList.toggle('hide', on);
     byId('vCancel').textContent = on ? 'Cancel' : 'Close';
@@ -1300,11 +1303,11 @@ const VideoUI = (() => {
   }
   async function start() {
     const preset = pick(); if (!preset || busy) return;
-    store.set('ifl-vq', preset.id);
+    store.set('ifl-vq', preset.id); store.set('ifl-cfr', byId('vCfr').checked ? '1' : '');
     const wantSave = byId('vSave').checked && !byId('vSaveRow').classList.contains('hide');
     abortCtl = new AbortController(); say(''); setBusy(true); progress(0, 'Getting ready…');
     try {
-      const r = await IFLVideo.exportVideo(Object.assign({}, job, { preset, signal: abortCtl.signal, onProgress: p => progress(p.frame / p.frames * 100, `Rendering ${Math.round(p.frame / p.frames * 100)}% · ${clock(p.rendered)} of ${clock(p.seconds)} · ${Math.round(p.fps)} frames/s · about ${p.eta < 90 ? Math.max(1, Math.round(p.eta)) + ' s' : clock(p.eta)} left · ${mb(p.bytes)}`) }));
+      const r = await IFLVideo.exportVideo(Object.assign({}, job, { preset, constantFrameRate: byId('vCfr').checked, signal: abortCtl.signal, onProgress: p => progress(p.frame / p.frames * 100, `Rendering ${Math.round(p.frame / p.frames * 100)}% · ${clock(p.rendered)} of ${clock(p.seconds)} · ${Math.round(p.fps)} frames/s · about ${p.eta < 90 ? Math.max(1, Math.round(p.eta)) + ' s' : clock(p.eta)} left · ${mb(p.bytes)}`) }));
       if (blobUrl) URL.revokeObjectURL(blobUrl);
       blobUrl = URL.createObjectURL(r.blob);
       const name = fileName(preset), a = document.createElement('a'); a.href = blobUrl; a.download = name; document.body.appendChild(a); a.click(); a.remove();
@@ -1340,6 +1343,7 @@ const VideoUI = (() => {
     const want = store.get('ifl-vq') || IFLVideo.DEFAULT_PRESET;
     byId('vQuality').innerHTML = presets.map(p => `<option value="${p.id}">${p.label}</option>`).join('');
     byId('vQuality').value = presets.some(p => p.id === want) ? want : (presets.find(p => p.id === IFLVideo.DEFAULT_PRESET) || presets[presets.length - 1]).id;
+    byId('vCfr').checked = !!store.get('ifl-cfr');
     byId('vStart').disabled = false; showEstimate();
     // already saved on the server? then there is nothing to render
     if (job.season && job.gid) {

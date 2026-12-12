@@ -540,6 +540,7 @@ svg.wp{display:block;width:100%;height:170px}
 .rtag{display:inline-block;font-size:10.5px;font-weight:900;letter-spacing:.4px;text-transform:uppercase;border-radius:4px;padding:1px 6px;background:var(--chip);color:var(--text-2);margin-left:6px;vertical-align:middle}
 .rtag.live{background:var(--good);color:#fff}
 @media(max-width:560px){.rgrid{grid-template-columns:1fr}.rval{font-size:40px}}
+html.exporting *,html.exporting *::before,html.exporting *::after{animation-play-state:paused!important}
 /* ---------- replay video dialog */
 dialog.vdlg{border:1px solid var(--border-2);background:var(--surface);color:var(--text);border-radius:var(--r);padding:0;width:min(540px,calc(100vw - 24px));box-shadow:0 24px 70px rgba(0,0,0,.55)}
 dialog.vdlg::backdrop{background:rgba(0,0,0,.62)}
@@ -889,6 +890,7 @@ input[type=number],input[type=password],input[type=time],input[type=date],input[
       <label class="lbl" for="vQuality">Quality</label>
       <select id="vQuality"></select>
       <div class="muted" id="vEst" style="margin-top:6px;font-size:12.5px"></div>
+      <label class="vchk" id="vCfrRow"><input type="checkbox" id="vCfr"> <span>Constant frame rate: encode every single frame. Slower (about twice as long) and a little bigger, but some video editors prefer it. Normally a still picture is stored once and simply held, which looks identical.</span></label>
       <label class="vchk hide" id="vSaveRow"><input type="checkbox" id="vSave"> <span>Also save this video on the server (admin), so everyone can download it instantly and the API can serve it</span></label>
     </div>
     <div id="vProg" class="hide"><div class="vbar"><i id="vFill"></i></div><div class="muted" id="vProgTxt" style="margin-top:6px;font-size:12.5px"></div></div>
