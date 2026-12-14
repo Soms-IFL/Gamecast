@@ -153,6 +153,8 @@ function nextFormat() {
 function hhmm() { return db.settings.dailyStart.split(':').map(Number); }
 function addDays(ms, n) { const d = new Date(ms); d.setDate(d.getDate() + n); d.setHours(0, 0, 0, 0); return d.getTime(); }
 function slotTime(S, day, k) { const [hh, mm] = hhmm(); const d = new Date(S.day0); d.setDate(d.getDate() + day); d.setHours(hh, mm, 0, 0); return d.getTime() + k * db.settings.gapMin * 60000; }
+// the next time a game day starts (the daily start time) that is still a little way off
+function nextDailySlot(after) { const [hh, mm] = hhmm(); const d = new Date(after); d.setHours(hh, mm, 0, 0); if (d.getTime() < after + 60000) d.setDate(d.getDate() + 1); return d.getTime(); }
 function firstDay(after) { const [hh, mm] = hhmm(); const d = new Date(after); d.setHours(hh, mm, 0, 0); if (d.getTime() < after) d.setDate(d.getDate() + 1); d.setHours(0, 0, 0, 0); return d.getTime(); }
 // Regular-season weeks are spread evenly over every day but the last; the last day is reserved for the playoffs.
 function layout(s, F) {
@@ -188,14 +190,19 @@ function reschedule(forceFirstAt) {
   for (const g of S.games) if (g.airStart != null && g.airStart <= now && !g.result) t = Math.max(t, g.airStart + g.dur + BREAK_MS);
   const pending = S.games.filter(g => !g.result && !(g.airStart != null && g.airStart <= now));
   if (db.settings.paused) { pending.forEach(g => g.airStart = null); touch(); return; }
+  // An admin chose when the next round starts (S.hold): the games of that day follow one another from that moment, later days run on
+  // the normal daily schedule. It lapses once that day's remaining games have started.
+  const hold = S.hold && pending.some(g => g.day === S.hold.day) ? S.hold : null;
+  if (!hold) S.hold = null;
+  const gapMs = db.settings.gapMin * 60000;
   // far behind schedule (after a long pause or server downtime): push the whole calendar back by whole days
-  if (pending.length && !forceFirstAt) {
+  if (pending.length && !forceFirstAt && !hold) {
     let guard = 0;
     while (slotTime(S, pending[0].day, pending[0].k) < t - 6 * 3600000 && guard++ < 1000) S.day0 = addDays(S.day0, 1);
   }
   let first = true;
   for (const g of pending) {
-    const planned = slotTime(S, g.day, g.k);
+    const planned = hold && g.day === hold.day ? hold.at + (g.k - hold.k0) * gapMs : slotTime(S, g.day, g.k);
     // the IFL Bowl gets a 5-minute pregame show after the preceding round
     let floor = t;
     if (g.gid === 'P-F') { const semiEnd = Math.max(0, ...S.games.filter(x => x.playoff && x.gid !== 'P-F' && x.airStart != null).map(x => x.airStart + x.dur)); floor = Math.max(t, semiEnd + 5 * 60000); }
@@ -613,7 +620,7 @@ function publicState() {
     settings: db.settings, calendar: Object.assign({ maxPerDay: maxGamesPerDay(db.settings, fmtOf(S)), regWeeks: fmtOf(S).weeks, perWeek: fmtOf(S).perWeek,
       next: Object.assign({ maxPerDay: maxGamesPerDay(db.settings, nextFormat()), recommendedDays: recommendedDays(nextFormat().teams), autoBump: !db.settings.expansionDays || db.seasonNo === 4 }, nextFormat()),
       teamsNow: S && S.teams ? S.teams.length : IFL.ORIGINAL_TEAMS.length }, layout(db.settings, fmtOf(S))),
-    nextSeasonAt: db.nextSeason ? db.nextSeason.firstGame : null, estimatedEnd: estimateEnd(),
+    nextSeasonAt: db.nextSeason ? db.nextSeason.firstGame : null, estimatedEnd: estimateEnd(), nextDailySlot: nextDailySlot(Date.now()),
     season: S && { number: S.number, seed: S.seed, format: S.format, teams: S.teams || IFL.ORIGINAL_TEAMS, createdAt: S.createdAt, champion: S.champion, playoffs: S.playoffs, stats: S.stats,
       rosters: S.rosters, injuries: S.injuries, offseason: S.offseason || null, teamRatings: S.teamRatings || null,
       games: S.games.map(g => ({ gid: g.gid, week: g.week, home: g.home, away: g.away, seed: g.seed, simVersion:g.simVersion, playoff: g.playoff, label: g.label || null, airStart: g.airStart, dur: g.dur, out: g.out || [], venue: g.venue || null, result: g.result })) },
@@ -638,7 +645,30 @@ const admin = {
     reschedule();
     return { ok: true };
   },
-  pause: b => { db.settings.paused = !!b.paused; reschedule(); return { ok: true }; },
+  pause: b => {
+    if (b && b.paused === false) return admin.resume(b); // never restarts on its own: the next round goes at a chosen time
+    db.settings.paused = true; reschedule(); return { ok: true };
+  },
+  // Resume the schedule (or, while it is running, move the next round) so that the next round of games starts at startAt.
+  // Without startAt it is the next daily start time. Games of that day follow from that moment; later days are as usual.
+  resume: b => {
+    const S = db.season, now = Date.now();
+    if (!S) { db.settings.paused = false; reschedule(); return { ok: true }; }
+    assignPlan(S);
+    const pending = S.games.filter(g => !g.result && !(g.airStart != null && g.airStart <= now)).sort((a, c) => a.day - c.day || a.k - c.k);
+    if (!pending.length) { db.settings.paused = false; reschedule(); return { ok: true, nothingToSchedule: true }; }
+    let at = b && b.startAt != null && b.startAt !== '' ? +b.startAt : nextDailySlot(now);
+    if (!(at > 0)) throw new Error('Pick a start time for the next round.');
+    if (at < now - 90000) throw new Error('That time has already passed. Pick a time from now on, or choose "Right now".');
+    if (at > now + 90 * 86400000) throw new Error('That is more than 90 days away.');
+    at = Math.max(at, now);
+    const first = pending[0], d = new Date(at); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - first.day);
+    S.day0 = d.getTime(); // later days keep the normal daily schedule, counted from the chosen day
+    S.hold = { day: first.day, k0: first.k, at };
+    db.settings.paused = false;
+    reschedule();
+    return { ok: true, firstGame: first.airStart, round: first.label || ('Week ' + first.week), games: pending.filter(g => g.day === first.day && g.week === first.week).length };
+  },
   airNow: () => {
     const now = Date.now();
     if (liveGame(now)) throw new Error('A game is already on air.');
@@ -688,7 +718,7 @@ const admin = {
     if (!S) throw new Error('There is no season to schedule.');
     if (!S.champion) {
       if (S.games.some(g => g.result || (g.airStart != null && g.airStart <= now))) throw new Error('This season has already started, so its start date can no longer change. Use "Start new season" to archive it and begin another.');
-      S.day0 = day0;
+      S.day0 = day0; S.hold = null;
       reschedule();
       return { ok: true, firstGame: slot.getTime(), paused: !!db.settings.paused };
     }

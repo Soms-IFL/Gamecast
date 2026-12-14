@@ -2439,7 +2439,8 @@ function stadiumAdminHTML() {
     <div class="kv" style="padding-bottom:4px"><span>Season ${S ? S.number : ''} IFL Bowl</span><span><b>${bowlTxt}</b> <span class="muted">· ${S && S.number > 1 ? "previous champion's stadium (Miskauga if they have none)" : 'hosted by Miskauga, the founding team'}</span></span></div>
     <div class="tblscroll" style="padding:4px 12px 4px"><table class="t stadtbl"><tr><th style="text-align:left">Team</th><th style="text-align:left">Stadium name</th><th style="text-align:left">Town</th><th style="text-align:left">Home games without a stadium</th></tr>${rows}</table></div>
     <div class="muted" style="padding:6px 16px 0;font-size:12px">Teams without a stadium play home games at the stadium you pick, a neutral site with no home advantage unless that stadium's team is playing. With no stadiums at all, every team hosts in its own city. Changes apply to games that haven't started yet.</div>
-    <div class="row" style="padding:10px 16px 14px"><button class="btn primary" id="btnStadiums">Save stadiums</button></div></div>`;
+    <div class="row" style="padding:10px 16px 6px"><button class="btn primary" id="btnStadiums">Save stadiums</button><button class="btn" id="btnStExport" title="Download these stadiums as a file">Export…</button><button class="btn" id="btnStImport" title="Load stadiums from a file you exported before">Import…</button><input type="file" id="stFile" accept=".json,application/json" hidden></div>
+    <div class="msg" id="stMsg" style="margin:0 16px 12px"></div></div>`;
 }
 function wireStadiumAdmin(act) {
   const V = (NET.state && NET.state.venues) || { stadiums: {}, homeAt: {} };
@@ -2460,7 +2461,7 @@ function wireStadiumAdmin(act) {
   };
   tbl.querySelectorAll('.stName').forEach(i => i.addEventListener('input', refresh));
   refresh();
-  $('#btnStadiums').onclick = () => {
+  const collect = () => { // what the table shows right now
     const stadiums = {}, homeAt = {};
     tbl.querySelectorAll('tr[data-id]').forEach(tr => {
       const id = tr.dataset.id, name = tr.querySelector('.stName').value.trim();
@@ -2468,7 +2469,50 @@ function wireStadiumAdmin(act) {
       if (name) stadiums[id] = { name, town: town || teamById(id).city };
       else if (!tr.querySelector('.stAt').disabled) homeAt[id] = tr.querySelector('.stAt').value;
     });
-    act(() => adminCall('stadiums', { stadiums, homeAt }), 'Stadiums saved. Upcoming games now use them.');
+    return { stadiums, homeAt };
+  };
+  const say = (text, kind) => { const m = $('#stMsg'); m.className = 'msg' + (kind ? ' ' + kind : ''); m.innerHTML = text || ''; };
+  $('#btnStadiums').onclick = () => act(() => adminCall('stadiums', collect()), 'Stadiums saved. Upcoming games now use them.');
+  // export: a small JSON file with the stadiums as they are in the table (including edits not saved yet)
+  $('#btnStExport').onclick = () => {
+    const c = collect(), n = Object.keys(c.stadiums).length;
+    const blob = new Blob([JSON.stringify({ format: 'ifl-stadiums', version: 1, exportedAt: new Date().toISOString(), stadiums: c.stadiums, homeAt: c.homeAt }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'ifl-stadiums.json'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    say(`Exported ${n} stadium${n === 1 ? '' : 's'} to <b>ifl-stadiums.json</b>.`, 'ok');
+  };
+  // import: fills the table from the file so it can be checked; nothing changes in the league until "Save stadiums"
+  $('#btnStImport').onclick = () => { $('#stFile').value = ''; $('#stFile').click(); };
+  $('#stFile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      if (f.size > 1e6) throw new Error('That file is too big to be a stadium list.');
+      let d; try { d = JSON.parse(await f.text()); } catch (er) { throw new Error('That is not a stadium file (it is not valid JSON).'); }
+      if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('That is not a stadium file.');
+      if (d.format && d.format !== 'ifl-stadiums') throw new Error('That file is not an IFL stadium export.');
+      const st = d.stadiums && typeof d.stadiums === 'object' && !Array.isArray(d.stadiums) ? d.stadiums : null; if (!st) throw new Error('That file has no stadiums in it.');
+      const ha = d.homeAt && typeof d.homeAt === 'object' ? d.homeAt : {}, clean = (x, n) => String(x == null ? '' : x).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
+      const known = new Set(T.map(t => t.id)), skipped = [], fixed = [];
+      let loaded = 0;
+      tbl.querySelectorAll('tr[data-id]').forEach(tr => { tr.querySelector('.stName').value = ''; tr.querySelector('.stTown').value = ''; });
+      for (const [id, v] of Object.entries(st)) {
+        if (!known.has(id)) { skipped.push(id); continue; }
+        const name = clean(v && v.name, 40); if (!name) continue;
+        const tr = tbl.querySelector('tr[data-id="' + id + '"]'); tr.querySelector('.stName').value = name;
+        let town = clean(v.town, 30); if (!town) { town = teamById(id).city; fixed.push(teamById(id).abbr); } tr.querySelector('.stTown').value = town; loaded++;
+      }
+      refresh();
+      let badHome = 0;
+      for (const [id, owner] of Object.entries(ha)) {
+        const tr = known.has(id) && tbl.querySelector('tr[data-id="' + id + '"]'), sel = tr && tr.querySelector('.stAt');
+        if (!sel || sel.disabled || ![...sel.options].some(o => o.value === owner)) { badHome++; continue; }
+        sel.value = owner;
+      }
+      const notes = [];
+      if (skipped.length) notes.push(`${skipped.length} team${skipped.length === 1 ? '' : 's'} in the file (${esc(skipped.slice(0, 6).join(', '))}) ${skipped.length === 1 ? 'is' : 'are'} not in this league and ${skipped.length === 1 ? 'was' : 'were'} skipped`);
+      if (fixed.length) notes.push('no town given for ' + esc(fixed.join(', ')) + ', so the team city is used');
+      if (badHome) notes.push(`${badHome} "home games at" choice${badHome === 1 ? ' was' : 's were'} ignored (that team has its own stadium, or the host has none)`);
+      say(`Loaded <b>${loaded}</b> stadium${loaded === 1 ? '' : 's'} from <b>${esc(f.name)}</b>. Look them over, then press <b>Save stadiums</b> to use them.${notes.length ? '<br>' + notes.join('; ') + '.' : ''}`, loaded ? 'ok' : 'err');
+    } catch (er) { say(esc(er.message), 'err'); }
   };
 }
 // replay videos an admin saved on the server (made with ⬇ Video on any replay)
@@ -2504,6 +2548,9 @@ function renderAdmin() {
   const played = S ? S.games.filter(g => g.result).length : 0;
   const total = S ? S.games.filter(g => !g.playoff).length + (S.teams.length === 24 ? 7 : 3) : 0;
   const lg = liveGame(), ng = nextGame();
+  // the next round: the first game still to be played (not yet on air) and the others of that week
+  const nowT = serverNow(), toGo = S ? S.games.filter(g => !g.result && !(g.airStart != null && g.airStart <= nowT)) : [];
+  const nextRound = toGo.length ? { label: gameLabel(toGo[0]), games: toGo.filter(g => g.week === toGo[0].week), first: toGo[0] } : null;
   // can the start of the (next) season still be moved? Only before its first game has begun.
   const nowMs = serverNow(), started = !!S && S.games.some(g => g.result || (g.airStart != null && g.airStart <= nowMs));
   const firstAir = S ? S.games.reduce((m, g) => (g.airStart != null && g.airStart < m ? g.airStart : m), Infinity) : Infinity;
@@ -2534,10 +2581,12 @@ function renderAdmin() {
         <span>Server time zone</span><span>${esc(st.tz)}</span>
       </div>
       <div class="row" style="padding:0 16px 14px">
-        <button class="btn ${s.paused ? 'primary' : ''}" id="btnPause">${s.paused ? 'Resume schedule' : 'Pause schedule'}</button>
+        <button class="btn ${s.paused ? 'primary' : ''}" id="btnPause">${s.paused ? 'Resume schedule…' : 'Pause schedule'}</button>
+        ${!s.paused && nextRound ? '<button class="btn" id="btnNextRound">Set next round start…</button>' : ''}
         <button class="btn" id="btnAirNow" ${lg ? 'disabled' : ''}>Start next game now</button>
         <button class="btn" id="btnSimNext">Sim next game instantly</button>
       </div>
+      <div id="resumePanel" class="hide" style="margin:0 16px 14px"></div>
     </div>
     <div class="card panel"><div class="hd"><h3>Season</h3></div>
       <div class="form">
@@ -2603,7 +2652,32 @@ function renderAdmin() {
   ['#sDaily', '#sDays', '#sGap', '#sBreak', '#sAuto'].forEach(id => { $(id).oninput = preview; $(id).onchange = preview; }); preview();
   const act = async (fn, okText) => { try { const res = await fn(); adminMsg = { text: typeof okText === 'function' ? okText(res) : okText }; NET.rev = 0; await poll(); renderAdmin(); } catch (er) { if (er.status === 401) { adminKey = null; store.del('ifl-admin', true); } adminMsg = { text: er.message, err: true }; renderAdmin(); } };
   $('#btnSignOut').onclick = () => { adminKey = null; store.del('ifl-admin', true); adminMsg = null; renderAdmin(); };
-  $('#btnPause').onclick = () => act(() => adminCall('pause', { paused: !s.paused }), s.paused ? 'Schedule resumed.' : 'Schedule paused.');
+  // Resuming never starts a game by itself: the admin picks when the next round starts, then the schedule carries on as normal.
+  const pad = n => String(n).padStart(2, '0'), localInput = ms => { const d = new Date(ms); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+  const openRound = resuming => {
+    const panel = $('#resumePanel'); if (!panel.classList.contains('hide')) { panel.classList.add('hide'); return; }
+    const slot = st.nextDailySlot || (serverNow() + 3600000), roundTxt = nextRound ? `${esc(nextRound.label)}: ${nextRound.games.length} game${nextRound.games.length === 1 ? '' : 's'}, starting with ${teamById(nextRound.first.away).abbr} @ ${teamById(nextRound.first.home).abbr}` : 'No games are left this season.';
+    panel.innerHTML = `<div class="card" style="padding:12px 14px;background:var(--surface-2)">
+      <div style="font-weight:800;margin-bottom:6px">${resuming ? 'Resume the schedule' : 'Move the next round'}</div>
+      <div class="muted" style="font-size:13px;margin-bottom:8px">Next round: <b>${roundTxt}</b></div>
+      <label class="lbl" for="rsAt">When should it start?</label>
+      <input type="datetime-local" id="rsAt" value="${localInput(slot)}" style="max-width:260px">
+      <div class="row" style="margin:8px 0;gap:6px;flex-wrap:wrap"><button class="btn" id="rsSlot" type="button">Next daily start</button><button class="btn" id="rs15" type="button">In 15 minutes</button><button class="btn" id="rsNow" type="button">Right now</button></div>
+      <div class="muted" style="font-size:12.5px;margin-bottom:10px" id="rsHint"></div>
+      <div class="row" style="gap:8px"><button class="btn primary" id="rsGo">${resuming ? 'Resume at this time' : 'Move it to this time'}</button><button class="btn" id="rsCancel">Cancel</button></div>
+    </div>`;
+    panel.classList.remove('hide');
+    const inp = $('#rsAt'), hint = () => { const t = new Date(inp.value).getTime(); $('#rsHint').innerHTML = isFinite(t) ? `That round starts <b>${fmtWhen(t)}</b>. Games on the same day follow it ${s.gapMin} minutes apart, and every later day starts at ${esc(s.dailyStart)} as usual (server time, ${esc(st.tz)}).` : 'Pick a date and time.'; };
+    inp.oninput = hint; hint();
+    $('#rsSlot').onclick = () => { inp.value = localInput(slot); hint(); };
+    $('#rs15').onclick = () => { inp.value = localInput(serverNow() + 15 * 60000); hint(); };
+    $('#rsNow').onclick = () => go(serverNow());
+    $('#rsCancel').onclick = () => panel.classList.add('hide');
+    const go = at => { if (!isFinite(at)) { alert('Pick a date and time first.'); return; } act(() => adminCall('resume', { startAt: at }), res => res.nothingToSchedule ? 'Schedule resumed (no games are left this season).' : `Schedule resumed. ${res.round || 'The next round'} starts ${fmtWhen(res.firstGame)}.`); };
+    $('#rsGo').onclick = () => go(new Date(inp.value).getTime());
+  };
+  $('#btnPause').onclick = () => { if (s.paused) openRound(true); else act(() => adminCall('pause', { paused: true }), 'Schedule paused.'); };
+  if ($('#btnNextRound')) $('#btnNextRound').onclick = () => openRound(false);
   $('#btnAirNow').onclick = () => act(() => adminCall('airNow'), 'Next game is starting now.');
   $('#btnSimNext').onclick = () => act(() => adminCall('simNext'), 'Next game simulated.');
   $('#btnSimAll').onclick = () => { if (confirm('Finish the rest of this season instantly? Remaining games will not be broadcast.')) act(() => adminCall('simAll'), 'Season finished.'); };
