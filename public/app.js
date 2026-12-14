@@ -1338,7 +1338,7 @@ const VideoUI = (() => {
   function showEstimate() {
     const p = pick(); if (!p) { byId('vEst').textContent = ''; return; }
     const e = IFLVideo.estimate(job, p);
-    byId('vEst').innerHTML = `About <b>${clock(e.seconds)}</b> of video (${p.width}×${p.height}, ${p.fps} fps, ${esc(p.codecName)}). Up to roughly ${mb(e.bytes)}, usually well under that. It renders much faster than real time (a whole game usually takes under a minute).`;
+    byId('vEst').innerHTML = `About <b>${clock(e.seconds)}</b> of video (${p.width}×${p.height}, ${p.fps} fps, ${esc(p.codecName)}). Up to roughly ${mb(e.bytes)}, usually well under that. It renders much faster than real time (a whole game usually takes under a minute).<br>Encoder: <b>${p.hardware ? esc(p.encoder) : 'software (CPU)'}</b>${p.hardware ? '' : byId('vEnc').value === 'software' ? '' : ' · this computer has no graphics-card encoder for this quality, so it uses the processor and takes longer'}.`;
   }
   function setBusy(on) {
     busy = on; exportBusy = on; document.documentElement.classList.toggle('exporting', on);
@@ -1368,12 +1368,12 @@ const VideoUI = (() => {
     const wantSave = byId('vSave').checked && !byId('vSaveRow').classList.contains('hide');
     abortCtl = new AbortController(); say(''); setBusy(true); progress(0, 'Getting ready…');
     try {
-      const r = await IFLVideo.exportVideo(Object.assign({}, job, { preset, constantFrameRate: byId('vCfr').checked, signal: abortCtl.signal, onProgress: p => progress(p.frame / p.frames * 100, `Rendering ${Math.round(p.frame / p.frames * 100)}% · ${clock(p.rendered)} of ${clock(p.seconds)} · ${Math.round(p.fps)} frames/s · about ${p.eta < 90 ? Math.max(1, Math.round(p.eta)) + ' s' : clock(p.eta)} left · ${mb(p.bytes)}`) }));
+      const r = await IFLVideo.exportVideo(Object.assign({}, job, { preset, constantFrameRate: byId('vCfr').checked, encoder: byId('vEnc').value, signal: abortCtl.signal, onProgress: p => progress(p.frame / p.frames * 100, `Rendering ${Math.round(p.frame / p.frames * 100)}% · ${clock(p.rendered)} of ${clock(p.seconds)} · ${Math.round(p.fps)} frames/s · about ${p.eta < 90 ? Math.max(1, Math.round(p.eta)) + ' s' : clock(p.eta)} left · ${mb(p.bytes)}`) }));
       if (blobUrl) URL.revokeObjectURL(blobUrl);
       blobUrl = URL.createObjectURL(r.blob);
       const name = fileName(preset), a = document.createElement('a'); a.href = blobUrl; a.download = name; document.body.appendChild(a); a.click(); a.remove();
       progress(100, ''); byId('vProg').classList.add('hide');
-      let msg = `Done: <b>${esc(name)}</b> (${mb(r.blob.size)}, ${clock(r.info.seconds)}, ${esc(r.info.codec)}). It should be in your downloads. <a href="${blobUrl}" download="${esc(name)}">Download it again</a>.`;
+      let msg = `Done: <b>${esc(name)}</b> (${mb(r.blob.size)}, ${clock(r.info.seconds)}, ${esc(r.info.codec)}, made by ${esc(r.info.encoder)}). It should be in your downloads. <a href="${blobUrl}" download="${esc(name)}">Download it again</a>.`;
       say(msg, 'ok');
       if (wantSave) {
         byId('vProg').classList.remove('hide'); progress(0, 'Saving on the server…');
@@ -1385,6 +1385,20 @@ const VideoUI = (() => {
       byId('vProg').classList.add('hide');
       say(e && e.name === 'AbortError' ? 'Cancelled.' : esc((e && e.message) || 'The video could not be made.'), e && e.name === 'AbortError' ? '' : 'err');
     } finally { setBusy(false); byId('vForm').classList.remove('hide'); byId('vCancel').textContent = 'Close'; }
+  }
+  // The encoder choice: the graphics card's video engine (NVIDIA NVENC, Intel Quick Sync, AMD AMF) when there is one, or the processor.
+  async function fillEncoders() {
+    const sel = byId('vEnc'), auto = await IFLVideo.availablePresets('auto'), hw = auto.find(p => p.hardware), want = store.get('ifl-enc') || 'auto';
+    sel.innerHTML = (hw ? `<option value="auto">Graphics card: ${esc(hw.encoder)} (fastest)</option>` : '<option value="auto">Automatic (this computer has no graphics-card encoder, so the processor is used)</option>') + '<option value="software">Processor (software, slower)</option>';
+    sel.value = want === 'software' ? 'software' : 'auto';
+  }
+  async function reloadPresets() { // the encoder changed: which qualities can it do?
+    const keep = byId('vQuality').value; byId('vStart').disabled = true;
+    try { presets = await IFLVideo.availablePresets(byId('vEnc').value); } catch (e) { presets = []; }
+    if (!presets.length) { byId('vQuality').innerHTML = '<option>Not available</option>'; byId('vEst').textContent = ''; say('This encoder cannot make video in any of the supported qualities. Choose another encoder.', 'err'); return; }
+    say(''); byId('vQuality').innerHTML = presets.map(p => `<option value="${p.id}">${p.label}</option>`).join('');
+    byId('vQuality').value = presets.some(p => p.id === keep) ? keep : (presets.find(p => p.id === IFLVideo.DEFAULT_PRESET) || presets[presets.length - 1]).id;
+    byId('vStart').disabled = false; showEstimate();
   }
   async function open() {
     if (!P || P.o.mode === 'live' || busy) return;
@@ -1399,7 +1413,7 @@ const VideoUI = (() => {
       byId('vQuality').innerHTML = '<option>Not available</option>';
       say(!window.isSecureContext ? 'Video export needs a secure connection (https://, or http://localhost). Open the site over https to use it.' : 'This browser cannot encode video. Use a current Chrome, Edge, Safari or Firefox.', 'err'); return;
     }
-    try { await loadLib(); presets = await IFLVideo.availablePresets(); } catch (e) { say(esc(e.message), 'err'); return; }
+    try { await loadLib(); await fillEncoders(); presets = await IFLVideo.availablePresets(byId('vEnc').value); } catch (e) { say(esc(e.message), 'err'); return; }
     if (!presets.length) { byId('vQuality').innerHTML = '<option>Not available</option>'; say('This computer cannot encode video in any of the supported formats.', 'err'); return; }
     const want = store.get('ifl-vq') || IFLVideo.DEFAULT_PRESET;
     byId('vQuality').innerHTML = presets.map(p => `<option value="${p.id}">${p.label}</option>`).join('');
@@ -1418,7 +1432,7 @@ const VideoUI = (() => {
     }
   }
   function close() { if (busy && abortCtl) abortCtl.abort(); if (dlg.open) dlg.close(); }
-  byId('vQuality').onchange = showEstimate; byId('vStart').onclick = start; byId('vX').onclick = close;
+  byId('vQuality').onchange = showEstimate; byId('vEnc').onchange = () => { store.set('ifl-enc', byId('vEnc').value); reloadPresets(); }; byId('vStart').onclick = start; byId('vX').onclick = close;
   byId('vCancel').onclick = () => { if (busy && abortCtl) abortCtl.abort(); else close(); };
   dlg.addEventListener('close', () => { if (busy && abortCtl) abortCtl.abort(); if (blobUrl) { const u = blobUrl; blobUrl = null; setTimeout(() => URL.revokeObjectURL(u), 60000); } });
   dlg.addEventListener('cancel', e => { if (busy) { e.preventDefault(); } }); // Esc while rendering does nothing: use Cancel

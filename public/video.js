@@ -45,17 +45,34 @@ function codecCandidates(p) {
     { kind: 'vp9', codec: 'vp09.00.' + String(v) + '.08', name: 'VP9', level: v },
   ];
 }
-async function findCodec(p) {
-  for (const c of codecCandidates(p)) {
-    const cfg = Object.assign({ codec: c.codec, width: p.width, height: p.height, bitrate: p.mbps * 1e6, framerate: p.fps, latencyMode: 'quality' }, c.kind === 'avc' ? { avc: { format: 'avc' } } : {});
-    try { const r = await VideoEncoder.isConfigSupported(cfg); if (r && r.supported) return Object.assign({}, c, { config: cfg }); } catch (e) {}
+// Which encoder: the graphics card's video engine (NVIDIA NVENC, Intel Quick Sync, AMD AMF, Apple VideoToolbox) is asked for first.
+// "prefer-hardware" is only reported as supported when such an engine really exists, so a computer without one falls back to software.
+//   mode 'auto' (default): hardware if the computer has it, otherwise software.   mode 'software': the CPU encoder.
+async function findCodec(p, mode) {
+  const tries = mode === 'software' ? ['prefer-software'] : ['prefer-hardware', 'prefer-software'];
+  for (const accel of tries) {
+    for (const c of codecCandidates(p)) {
+      const cfg = Object.assign({ codec: c.codec, width: p.width, height: p.height, bitrate: p.mbps * 1e6, framerate: p.fps, latencyMode: 'quality', hardwareAcceleration: accel }, c.kind === 'avc' ? { avc: { format: 'avc' } } : {});
+      try { const r = await VideoEncoder.isConfigSupported(cfg); if (r && r.supported) return Object.assign({}, c, { config: cfg, hardware: accel === 'prefer-hardware' }); } catch (e) {}
+    }
   }
   return null;
 }
-async function availablePresets() {
+// The name of the graphics card the browser draws with, and what its video engine is called.
+let gpuCache = null;
+function gpuInfo() {
+  if (gpuCache) return gpuCache;
+  let raw = '';
+  try { const cv = document.createElement('canvas'), gl = cv.getContext('webgl2') || cv.getContext('webgl'), ext = gl && gl.getExtension('WEBGL_debug_renderer_info'); if (ext) raw = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || ''); } catch (e) {}
+  const m = /ANGLE \(([^,]*),\s*(.*?)(?:\s*\(0x[0-9a-f]+\))?(?:\s+Direct3D|\s+vs_|,|\)|$)/i.exec(raw), name = (m ? m[2] : raw).replace(/\s+/g, ' ').trim() || 'this computer\u2019s graphics', hay = raw.toLowerCase();
+  const engine = /nvidia|geforce|quadro|rtx|gtx/.test(hay) ? 'NVIDIA NVENC' : /amd|radeon/.test(hay) ? 'AMD AMF' : /intel/.test(hay) ? 'Intel Quick Sync' : /apple/.test(hay) ? 'Apple VideoToolbox' : 'hardware video encoder';
+  return (gpuCache = { name, engine });
+}
+const encoderLabel = c => (c && c.hardware ? `${gpuInfo().engine} on ${gpuInfo().name}` : 'software (CPU)');
+async function availablePresets(mode) {
   if (!supported()) return [];
   const out = [];
-  for (const p of PRESETS) { const c = await findCodec(p); if (c) out.push(Object.assign({}, p, { codecName: c.name })); }
+  for (const p of PRESETS) { const c = await findCodec(p, mode); if (c) out.push(Object.assign({}, p, { codecName: c.name, hardware: !!c.hardware, encoder: encoderLabel(c) })); }
   return out;
 }
 
@@ -751,8 +768,8 @@ function estimate(o, preset) { // rough numbers for the dialog before anything i
 async function exportVideo(o) {
   if (!supported()) throw new Error('This browser cannot encode video. Use a current Chrome, Edge, Safari or Firefox, on https:// or localhost.');
   const p = o.preset || PRESETS.find(x => x.id === DEFAULT_PRESET), signal = o.signal;
-  const codec = await findCodec(p);
-  if (!codec) throw new Error('This computer cannot encode ' + p.label + '. Pick a lower quality.');
+  const codec = await findCodec(p, o.encoder);
+  if (!codec) throw new Error('This computer cannot encode ' + p.label + (o.encoder === 'software' ? ' in software' : '') + '. Pick a lower quality.');
   await loadFonts();
   const home = IFL.getTeam(o.home), away = IFL.getTeam(o.away);
   const logos = await loadLogos(o.logos, [home, away], o.conferenceLogo);
@@ -835,10 +852,10 @@ async function exportVideo(o) {
     if (nextFlush < nSeg) throw new Error('The encoder did not return every frame.');
     report(true);
     const r = mux.finish();
-    return { blob: r.blob, info: { width: p.width, height: p.height, fps: p.fps, codec: codec.name, seconds: r.duration, bytes: r.blob.size, lanes: nLanes, encodedFrames, frames, constantFrameRate: cfr } };
+    return { blob: r.blob, info: { width: p.width, height: p.height, fps: p.fps, codec: codec.name, encoder: config.hardwareAcceleration === 'prefer-software' ? 'software (CPU)' : encoderLabel(codec), hardware: config.hardwareAcceleration !== 'prefer-software' && !!codec.hardware, seconds: r.duration, bytes: r.blob.size, lanes: nLanes, encodedFrames, frames, constantFrameRate: cfr } };
   };
   const cfg = o.encoderConfig ? Object.assign({}, codec.config, o.encoderConfig) : codec.config; // advanced: override encoder settings (tests)
-  const sw = Object.assign({}, cfg, { hardwareAcceleration: 'prefer-software' });
+  const sw = Object.assign({}, cfg, { hardwareAcceleration: 'prefer-software' }); // last resort: the CPU encoder, if the graphics card's encoder fails mid-way
   const attempts = [[cfg, lanes]];
   if (lanes > 1) attempts.push([cfg, 1]);
   if (cfg.hardwareAcceleration !== 'prefer-software') attempts.push([sw, 1]);
@@ -868,5 +885,5 @@ async function renderFrame(o, ms, preset) {
   return canvas;
 }
 
-root.IFLVideo = { supported, PRESETS, DEFAULT_PRESET, availablePresets, exportVideo, estimate, renderFrame, _internals: { Show, Painter, loadFonts, loadLogos, findCodec, Mp4Writer, INTRO_MS, dur } };
+root.IFLVideo = { supported, PRESETS, DEFAULT_PRESET, availablePresets, gpuInfo, exportVideo, estimate, renderFrame, _internals: { Show, Painter, loadFonts, loadLogos, findCodec, Mp4Writer, INTRO_MS, dur } };
 })(typeof window !== 'undefined' ? window : self);
