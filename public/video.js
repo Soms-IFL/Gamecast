@@ -389,7 +389,7 @@ function recordingContext(ctx) {
       t[k] = unwrap(val); return true;
     },
   });
-  return { ctx: proxy, reset, sig: () => (h1 >>> 0) * 2097152 + ((h2 >>> 0) >>> 11) };
+  return { ctx: proxy, reset, note: mix, sig: () => (h1 >>> 0) * 2097152 + ((h2 >>> 0) >>> 11) };
 }
 
 // ---------------------------------------------------------------- the painter
@@ -398,6 +398,7 @@ class Painter {
     this.cv = canvas; this.c = canvas.getContext('2d', { alpha: false });
     this.rec = opts && opts.detectChanges ? recordingContext(this.c) : null; if (this.rec) this.c = this.rec.ctx;
     this.show = show; this.W = W; this.H = H; this.S = W / DW;
+    this.trailCache = !(opts && opts.trailCache === false); this.tl = { cv: null, cx: null, ref: null, n: -1, ver: 0 };
     this.logos = show.logos;
     this.buildField();
   }
@@ -489,6 +490,22 @@ class Painter {
       if (k < OUTRO_MS) this.drawSplash(c, 'outro', k / OUTRO_MS); else this.drawCard(c, 'final', clamp01((k - OUTRO_MS) / 300));
     }
   }
+  strokeTrail(c, trail) {
+    for (const s of trail) {
+      c.beginPath(); c.moveTo(s.x1, s.y1); c.lineTo(s.x2, s.y2); c.strokeStyle = s.color; c.lineWidth = s.air ? 2.5 : 4; c.lineCap = 'round'; c.globalAlpha = 0.8; c.setLineDash(s.air ? [7, 6] : []); c.stroke();
+    }
+    c.setLineDash([]); c.globalAlpha = 1; c.lineCap = 'butt';
+  }
+  updateTrail() {
+    const tl = this.tl, trail = this.show.trail, S = this.S;
+    if (tl.ref === trail && tl.n === trail.length) return;
+    tl.ref = trail; tl.n = trail.length; tl.ver++;
+    if (!tl.cv) { tl.cv = document.createElement('canvas'); tl.cv.width = this.W; tl.cv.height = Math.ceil(FIELD_PX * S) + 2; tl.cx = tl.cv.getContext('2d'); }
+    const x = tl.cx, fy = FIELD_TOP * S - Math.round(FIELD_TOP * S); // keep the same sub-pixel position as when drawn straight onto the frame
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, tl.cv.width, tl.cv.height);
+    x.setTransform(S * FS, 0, 0, S * FS, 0, fy);
+    this.strokeTrail(x, trail);
+  }
   drawField(c, t) {
     const show = this.show, S = this.S;
     c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(this.fieldLayer, 0, Math.round(FIELD_TOP * S));
@@ -497,8 +514,12 @@ class Painter {
     if (snap && snap.phase === 'play' && !snap.over) {
       if (snap.ball >= 80) { c.globalAlpha = 0.09; c.fillStyle = '#ff2d2d'; c.fillRect(snap.attackRight ? X(80) : X(0), 0, 200, FIELD_H); c.globalAlpha = 1; }
     }
-    for (const s of show.trail) {
-      c.beginPath(); c.moveTo(s.x1, s.y1); c.lineTo(s.x2, s.y2); c.strokeStyle = s.color; c.lineWidth = s.air ? 2.5 : 4; c.lineCap = 'round'; c.globalAlpha = 0.8; c.setLineDash(s.air ? [7, 6] : []); c.stroke();
+    if (show.trail.length) {
+      if (this.trailCache) { // the trail only changes when a play ends, so it is drawn into its own layer then and just copied here
+        this.updateTrail();
+        c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(this.tl.cv, 0, Math.round(FIELD_TOP * S)); if (this.rec) this.rec.note(this.tl.ver);
+        c.setTransform(S * FS, 0, 0, S * FS, 0, FIELD_TOP * S);
+      } else this.strokeTrail(c, show.trail);
     }
     c.setLineDash([]); c.globalAlpha = 1; c.lineCap = 'butt';
     if (snap && snap.phase === 'play' && !snap.over) {
@@ -778,7 +799,7 @@ async function exportVideo(o) {
       });
       encoder.configure(config);
       const canvas = document.createElement('canvas'); canvas.width = p.width; canvas.height = p.height;
-      const show = new Show(opts, logos, base), painter = new Painter(canvas, show, p.width, p.height, { detectChanges: !cfr });
+      const show = new Show(opts, logos, base), painter = new Painter(canvas, show, p.width, p.height, { detectChanges: !cfr, trailCache: o.trailCache !== false });
       try {
         for (;;) {
           const s = nextSeg++; if (s >= nSeg) break;
@@ -816,10 +837,11 @@ async function exportVideo(o) {
     const r = mux.finish();
     return { blob: r.blob, info: { width: p.width, height: p.height, fps: p.fps, codec: codec.name, seconds: r.duration, bytes: r.blob.size, lanes: nLanes, encodedFrames, frames, constantFrameRate: cfr } };
   };
-  const sw = Object.assign({}, codec.config, { hardwareAcceleration: 'prefer-software' });
-  const attempts = [[codec.config, lanes]];
-  if (lanes > 1) attempts.push([codec.config, 1]);
-  if (codec.config.hardwareAcceleration !== 'prefer-software') attempts.push([sw, 1]);
+  const cfg = o.encoderConfig ? Object.assign({}, codec.config, o.encoderConfig) : codec.config; // advanced: override encoder settings (tests)
+  const sw = Object.assign({}, cfg, { hardwareAcceleration: 'prefer-software' });
+  const attempts = [[cfg, lanes]];
+  if (lanes > 1) attempts.push([cfg, 1]);
+  if (cfg.hardwareAcceleration !== 'prefer-software') attempts.push([sw, 1]);
   let lastErr = null;
   for (let i = 0; i < attempts.length; i++) {
     try { return await pass(attempts[i][0], attempts[i][1]); }
