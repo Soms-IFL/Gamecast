@@ -2453,7 +2453,7 @@ function stadiumAdminHTML() {
     <div class="kv" style="padding-bottom:4px"><span>Season ${S ? S.number : ''} IFL Bowl</span><span><b>${bowlTxt}</b> <span class="muted">· ${S && S.number > 1 ? "previous champion's stadium (Miskauga if they have none)" : 'hosted by Miskauga, the founding team'}</span></span></div>
     <div class="tblscroll" style="padding:4px 12px 4px"><table class="t stadtbl"><tr><th style="text-align:left">Team</th><th style="text-align:left">Stadium name</th><th style="text-align:left">Town</th><th style="text-align:left">Home games without a stadium</th></tr>${rows}</table></div>
     <div class="muted" style="padding:6px 16px 0;font-size:12px">Teams without a stadium play home games at the stadium you pick, a neutral site with no home advantage unless that stadium's team is playing. With no stadiums at all, every team hosts in its own city. Changes apply to games that haven't started yet.</div>
-    <div class="row" style="padding:10px 16px 6px"><button class="btn primary" id="btnStadiums">Save stadiums</button><button class="btn" id="btnStExport" title="Download these stadiums as a file">Export…</button><button class="btn" id="btnStImport" title="Load stadiums from a file you exported before">Import…</button><input type="file" id="stFile" accept=".json,application/json" hidden></div>
+    <div class="row" style="padding:10px 16px 6px"><button class="btn primary" id="btnStadiums">Save stadiums</button><button class="btn" id="btnStExport" title="Download these stadiums as a file">Export…</button><button class="btn" id="btnStImport" title="Load stadiums from a file you exported before">Import…</button><button class="btn" id="btnStClear" title="Empty the table (nothing changes until you press Save stadiums)">Clear all</button><input type="file" id="stFile" accept=".json,application/json" hidden></div>
     <div class="msg" id="stMsg" style="margin:0 16px 12px"></div></div>`;
 }
 function wireStadiumAdmin(act) {
@@ -2493,6 +2493,11 @@ function wireStadiumAdmin(act) {
     const blob = new Blob([JSON.stringify({ format: 'ifl-stadiums', version: 1, exportedAt: new Date().toISOString(), stadiums: c.stadiums, homeAt: c.homeAt }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'ifl-stadiums.json'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
     say(`Exported ${n} stadium${n === 1 ? '' : 's'} to <b>ifl-stadiums.json</b>.`, 'ok');
+  };
+  // clear: empties every stadium in the table so the league can be saved with none (every team then hosts in its own city)
+  $('#btnStClear').onclick = () => {
+    tbl.querySelectorAll('tr[data-id]').forEach(tr => { tr.querySelector('.stName').value = ''; tr.querySelector('.stTown').value = ''; });
+    refresh(); say('All stadiums cleared in the table. Press <b>Save stadiums</b> to apply it: every team will then host its home games in its own city.', 'ok');
   };
   // import: fills the table from the file so it can be checked; nothing changes in the league until "Save stadiums"
   $('#btnStImport').onclick = () => { $('#stFile').value = ''; $('#stFile').click(); };
