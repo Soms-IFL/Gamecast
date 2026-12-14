@@ -1,6 +1,51 @@
 # IFL Gamecast — International Football League
 
-A broadcast-style American football simulator for the IFL. The server runs the season on its own schedule, and everyone who opens the site watches the same game, play by play, at the same moment. Each game takes about 7 minutes (about 8 with overtime).
+A broadcast-style American football simulator for the IFL. The server runs the season on its own schedule, and everyone who opens the site watches the same game, play by play, at the same moment. Regular-season games average about 8 minutes. Longer games can delay the next kickoff.
+
+**Updating an existing league?** Read [UPDATE.txt](UPDATE.txt) before starting the server. Run `node server.js --check-upgrade` against a copy of the hosted save.
+
+## Game simulation
+
+All seasons, playoffs and exhibitions use the original Seasons 1–4 simulation. The Season 5 conference split changes the schedule and postseason bracket. Players continue to develop, age, retire and enter through the draft using the original offseason rules. **Teams → Roster progress** shows actual changes in healthy ratings, draft additions and championships.
+
+The server stores `simVersion` on each game. At startup it restores unplayed fixtures to version 1 and recalculates their duration. Games already in progress or completed retain their saved rules, including Gamecast 2.0 revisions 2 and 3. Unversioned replays use version 1.
+
+The [Kyleton vs Argiroupolis demo](http://127.0.0.1:3055/?demo=kyl-arg#/game) uses seed 2 and the current roster. Run `node --test` for replay and rollover checks. To benchmark the original rules on a Season 5 snapshot, use `node balance.cjs 1 80 data/league.json` or `node careers.cjs data/league.json 12 12`. These read the snapshot and print JSON without changing the league.
+
+## Season 5 preview
+
+Run `node server.js --preview` and open [Gamecast](http://127.0.0.1:3055/#/home).
+The preview binds to localhost and uses its own `.preview/` directory, including
+`.preview/config.json` for the generated admin password. It starts paused with
+fresh rosters, no historical results and automatic advancement off. Changes made
+through the preview admin panel persist in this folder. Run `node --test league.test.js`
+to check schedules, playoff progression and an isolated Season 4 rollover.
+
+A normal installation uses the existing league database. A new database starts
+in Season 1. Back up the hosted data directory before updating. Starting a new season archives the current one. The new alignment
+applies at Season 5 creation. To convert a paused twelve-club Season 5 before kickoff, stop the server and run `node server.js --expand-season5` on a copy. This creates a pre-split backup and rebuilds the schedule while retaining the existing draft, rosters and archives.
+
+### Expansion roster
+
+The `expansion` array in `public/engine.js` lists each slot in order. New
+franchise colours and abbreviations are provisional. Westfield joins RFC West. Capitalopolis and Brewstown join OFC West. All three are awaiting coordinates.
+Each franchise uses the following field order.
+
+```js
+[id, conference, region, city, nickname, primaryHex, secondaryHex, x, z, displayAbbreviation]
+```
+
+Keep IDs and array order stable because saves reference them. The optional
+display abbreviation defaults to the ID. Bordenville (BOR), Syndicate (SYN)
+and Mt. Lebanon (MTL) retain save IDs OE1, OE2 and RE2 respectively.
+Fillmore Park (FPF) retains OC1 in OFC Central. All 24 franchises are confirmed.
+Add a matching `City Nickname.svg` under `public/logos/`. SVG files take
+priority over older PNGs. Restart the server after changing the team definitions.
+Missing coordinates stay off the map and cause no distance penalty for unknown
+routes. Stadiums are optional and can be assigned later in Admin.
+
+The four newly named clubs retain their existing Season 5 rosters and fixtures.
+The preview does not import the hosted league.
 
 ## Quick start (for the host)
 
@@ -106,9 +151,10 @@ Stop the league, copy the new files over the old ones, and leave the `data/` fol
 
 Open the **Admin** tab and sign in with the admin password.
 
-- **League format:** four teams make the playoffs. Every division winner gets in, seeded by record, and the best remaining teams fill the rest as wild cards. Semifinals are 1 vs 4 and 2 vs 3, then the IFL Bowl.
+- **Seasons 1–4:** four teams make the playoffs. Every division winner gets in, seeded by record, and the best remaining teams fill the rest as wild cards. Semifinals are 1 vs 4 and 2 vs 3, then the IFL Bowl.
   - **Season 1:** 8 teams in two divisions. **IFL West** (Miskauga, Laiyford, Ashford, Argiroupolis) and **IFL East** (Greene Hill, Dennison, Parikia, Kyleton). Each team plays 10 games: division rivals home and away, and every team in the other division once.
-  - **From Season 2:** 12 teams in three divisions of four. **IFL West:** Miskauga, New Southington, Laiyford, Ashford. **IFL Central:** Bradyville, Argiroupolis, Kyleton, Parikia. **IFL East:** Dennison, Greene Hill, Montford, Newtown. Each team plays 14 games (division rivals twice, everyone else once), 6 games per IFL week, and has 7 home games. Playoffs: the three division winners plus one wild card.
+  - **Seasons 2–4:** 12 teams in three divisions of four. **IFL West:** Miskauga, New Southington, Laiyford, Ashford. **IFL Central:** Bradyville, Argiroupolis, Kyleton, Parikia. **IFL East:** Dennison, Greene Hill, Montford, Newtown. Each team plays 14 games (division rivals twice, everyone else once), 6 games per IFL week, and has 7 home games. Playoffs: the three division winners plus one wild card.
+  - **Season 5 onward** features two conferences with West, Central and East divisions of four. Each team plays six division games, eight other conference games and two rotating crossovers. Everyone gets eight home games. Each conference seeds its three division winners ahead of one wild card. Semifinal winners meet for the conference title and the two champions play in the IFL Bowl. The 192 regular-season games and seven playoff games fit the default expansion calendar of nine broadcast days.
   - **When they join:** the four expansion teams (Skylines, Knights, Monarchs, Beavers) get newly generated rosters, slightly boosted so they are competitive, when Season 2 is created. Season 1 is not affected and always shows with its original West/East divisions.
   - **Season length:** when the league grows, a season shorter than 6 days moves to 6 days once (84 regular-season games). The admin can change it back.
 - **Stadiums (Admin → Stadiums):**
@@ -164,21 +210,23 @@ Over a long run the league average stays about the same, but individual teams ri
 
 ## Broadcast length
 
-- **Regular-season games:** about 7 minutes.
-- **Semifinals:** about 9 minutes.
-- **IFL Bowl:** about 14 minutes, with slower pacing, longer celebrations and a longer halftime.
+- **Regular-season games:** about 8 minutes.
+- **Semifinals:** about 10 minutes.
+- **IFL Bowl:** about 15 minutes, with slower pacing, longer celebrations and a longer halftime.
 
-The Bowl also gets a short pregame break after the semifinals on finals day. While a playoff game or the Bowl is on (or starting within 90 minutes), every page shows a banner linking to it.
+The Bowl also gets a short pregame break after the preceding round on finals day. While a playoff game or the Bowl is on (or starting within 90 minutes), every page shows a banner linking to it.
 
 ## Everyone else
 
+- **Timeline** follows the founding eight, championship runs, Kyleton’s rivalry with Argiroupolis and the conference split. Open a season to see its results or replay a game.
 - **Home:** the front page, with the featured game (live, next up or latest final), auto-written headlines (results, upsets, injuries, streaks, clinches), this week's scoreboard, standings, leaders and the playoff bracket.
 - **Live:** the game on air, ESPN Gamecast style.
   - **Joining:** viewers who join late land on the current play. When nothing is on air, a pregame card counts down to kickoff.
   - **Tabs:** Gamecast (field, drive tracker, win probability, scoring summary, game leaders, line score), Box Score, Play-by-Play grouped by drive, and Team Stats.
   - **Fullscreen:** the ⛶ button on the field, pressing F, or double-clicking / double-tapping the field shows just the scoreboard and field. It is sized to the real screen (phones, tablets in either orientation, TVs): the field fills the full width of the screen, and the scoreboard, play text and slider use the height that is left (only very wide or very short screens leave bars at the sides). The buttons and cursor hide after a few seconds (touch or move to bring them back), and the screen is kept awake where the browser allows it (needs HTTPS or `localhost`). Esc leaves it.
-  - **Kickoff intro:** every game opens with a team-versus-team intro.
-- **Season:** IFL West and IFL East standings, the playoff picture, the schedule with air times, results and league leaders. Any finished game can be **replayed** at your own pace (1×–10×), and scrubbed: drag the slider under the field (quarter marks and scoring plays are shown on it), use **◀ Prev Play** / **Next Play ▶** or the ← → keys, or click any play in the Play-by-Play to jump there. The slider also appears in fullscreen.
+  - **Kickoff intro:** team crests and home and away names lead into a countdown. A winner graphic shows the final score, with a separate tie layout.
+  - **IFL Bowl** adds an eight-second 3D trophy celebration with the winning club and final score. Choose Live → Exhibition → Preview IFL Bowl finish to try it locally. The championship summary lets you replay the celebration. Reduced motion skips the animated presentation.
+- **Season:** division standings with conference filters from Season 5, the playoff picture, the schedule with air times, results and league leaders. Any finished game can be **replayed** at your own pace (1×–10×), and scrubbed: drag the slider under the field (quarter marks and scoring plays are shown on it), use **◀ Prev Play** / **Next Play ▶** or the ← → keys, or click any play in the Play-by-Play to jump there. The slider also appears in fullscreen.
   - **Download video:** the **⬇ Video** button under the replay turns the game into an MP4 you keep: the full broadcast with graphics, at 720p up to 4K and 30 or 60 fps (1080p/60 by default). It is made in your browser, much faster than real time (a normal game takes under a minute on a typical computer: several encoders work on different parts of the game at once, and a picture that does not change is stored once and held, which looks identical but gives the file a variable frame rate; tick *Constant frame rate* in the dialog if your video editor needs a fixed one), so it needs a current Chrome, Edge, Safari or Firefox on `https://` or `localhost`. You can cancel at any time. If the admin has saved a copy on the server, the dialog offers it as an instant download instead.
 - **History:** champions, all-time standings, league records, and every past season's standings, leaders and results, all replayable.
 - **Records:** the league record book. Pick all time or a single season, then browse single plays (longest touchdown, run, pass, field goal, punt, returns), single games for players and for teams (most passing yards, biggest comeback, most points in a quarter…), drives, single seasons, streaks and titles, and careers. Each record shows who set it, against whom and when, with the play, and **▶ Watch** opens the replay of that game just before the play. Every category has a top 10.
@@ -194,3 +242,26 @@ The server also exposes a read-only JSON API for bots, overlays, stats sites and
 - Games are generated from a seed, so a game always replays exactly the same way. Don't change `engine.js` in the middle of a season, or replays of that season's games won't match their recorded results.
 - To move the league to another machine, copy the `data/` folder along with everything else.
 - Opening `public/index.html` directly (without the server) still works, but only for exhibition games.
+
+
+### 3D broadcast preview
+
+Start the local server and open `/?demo=kyl-arg#/game` for the Kyleton vs Argiroupolis
+exhibition (seed 2, using the current rosters). The same matchup is available under
+**Live → Exhibition game → KYL vs ARG · 3D demo**. Select the camera label to cycle
+Auto, Sideline, Chase and High. Switching between 3D Broadcast and 2D Tactical
+keeps the current play and time. Browsers without WebGL 2 fall back to 2D.
+
+The stadium is shared. Player motion is choreographed from event paths and the
+depth chart. It does not feed back into the simulation. Only exhibition playback
+extends the action segment (1.56× duration), in both views. Live games, archived
+replays and 2D video exports use the shared timeline. Active plays are now
+16% longer and ordinary plays hold the finish for about 0.64 seconds.
+Start the exhibition at a deep completion with a run after the catch
+using `/?demo=kyl-arg&play=contact#/game`. The player opens paused.
+Three.js r170 is bundled in `public/vendor` with its MIT license.
+
+The Day/Night control changes the lighting locally. Half-speed playback is
+available on exhibitions and replays. The on-field label follows the current
+carrier. The 3D routes use the recorded ball path and named participants, with
+approximated assignments where game events omit individual players.

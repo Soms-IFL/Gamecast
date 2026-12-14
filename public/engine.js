@@ -52,6 +52,37 @@
     { id: 'BRV', div: 'Central', city: 'Bradyville', name: 'Beavers', colors: ['#6b3f1d', '#f28c28'], x: -11215, z: -160 },
   ];
 
+  // Season 5. Keep existing IDs and array order stable for rosters and replays.
+  const PRE_SPLIT = TEAM_DEFS.map(t => t.id);
+  const historicalRegion = Object.fromEntries(TEAM_DEFS.map(t => [t.id, t.div]));
+  const rebels = new Set(['MIS','LAI','PAR','MON','BRV','NWT','KYL']);
+  for (const t of TEAM_DEFS) {
+    if (['NSO','LAI'].includes(t.id)) t.div = 'Central';
+    if (t.id === 'PAR') t.div = 'East';
+  }
+  for (const t of TEAM_DEFS) t.conference = rebels.has(t.id) ? 'RFC' : 'OFC';
+  // Season 5 geography. Unknown coordinates never generate travel penalties.
+  const expansion = [
+    ['SEA','RFC','West','Seabrook','Revolvers','#12384e','#f59b47',-15290,-3717],
+    ['NDM','OFC','Central','New Dodson Mill','Boxcars','#872d31','#ffbc51',-16309,260],
+    ['NSH','RFC','West','New Shelby','Reapers','#302052','#90e86d',-15770,-190],
+    ['ORD','OFC','West','Ordmont','Wonders','#153784','#63e3e1',-15340,-760],
+    ['OC1','OFC','Central','Fillmore Park','Falcons','#122341','#ef5432',-7710,5088,'FPF'],
+    ['CAP','OFC','West','Capitalopolis','Pilots','#102c60','#52d8ff'],
+    ['OE1','OFC','East','Bordenville','Sailors','#102c50','#38dbd8',50200,350,'BOR'],
+    ['OE2','OFC','East','Syndicate','Shrikes','#321947','#f65375',32,5000,'SYN'],
+    ['TRO','RFC','Central','Troyersford','Trojans','#971d34','#e4aa59',-7700,5800],
+    ['BRE','OFC','West','Brewstown','Brewers','#522039','#ffc455'],
+    ['WES','RFC','West','Westfield','Vanguards','#103b38','#6ce5a1'],
+    ['RE2','RFC','East','Mt. Lebanon','Saws','#073e33','#ff942b',-5630,3250,'MTL'],
+  ];
+  for (const [id, conference, div, city, name, primary, secondary, x = null, z = null, abbr = id] of expansion) {
+    TEAM_DEFS.push({ id, abbr, conference, div, city: city || conference + ' ' + div,
+      name: name || 'Open slot ' + id.slice(-1), placeholder: !city, x, z,
+      colors: city ? [primary, secondary] : [conference === 'OFC' ? '#224598' : '#a8322c', '#dae2ee'] });
+  }
+  const located = t => Number.isFinite(t.x) && Number.isFinite(t.z);
+  const conferences = ['OFC', 'RFC'];
   const FIRST = ['Aiden','Marcus','Tyrell','Cole','Jalen','Brody','Dante','Owen','Malik','Grant','Rhett','Darius','Kellan','Trey','Javon','Wyatt','Isaiah','Bryce','Nolan','Desmond','Caleb','Xavier','Reid','Andre','Colt','Devin','Elijah','Hayes','Jamal','Keegan','Luca','Mason','Nico','Quinn','Roman','Silas','Terrell','Vince','Zane','Beau','Carter','Damon','Emmett','Felix','Gage','Hunter','Ike','Jace','Kobe','Lane','Miles','Nash','Orlando','Pierce','Ronan','Shane','Tobias','Victor','Wes','Yusuf','Zion','Bennett','Cruz','Dorian','Easton','Flynn','Gideon','Harlan','Jasper','Marlon','Deshawn','Kendrick','Tristan','Boone','Cyrus','Lamar','Mateo','Rashad','Sterling','Thiago'];
   const LAST = ['Hale','Mercer','Vance','Okafor','Brandt','Castillo','Dunmore','Ellison','Fairbanks','Garrow','Holloway','Iverson','Jessup','Kincaid','Lockhart','Maddox','Navarro','Oakes','Prescott','Quarles','Radley','Stroud','Thatcher','Underwood','Voss','Whitlock','Yarbrough','Zeller','Ashby','Blackwell','Crowder','Delacroix','Everhart','Foley','Grimes','Hargrove','Ingram','Jaffe','Kessler','Langford','Mabry','Northcutt','Ortega','Pruitt','Ridley','Sexton','Tillman','Upshaw','Vickers','Waller','Abernathy','Bellamy','Calloway','Draper','Easley','Fontaine','Gentry','Hudgins','Kearse','Lyle','McCrae','Osei','Pemberton','Rollins','Sutter','Talbot','Whitaker','Barlow','Coleman','Dawkins','Fenwick','Garland','Hollis','Keller','Lowry','Merritt','Ness','Overton','Pace','Rourke','Stiles','Tate','Wynn','Adeyemi','Brennan','Corbin','Dalton','Fitzgerald','Harrow','Moreau','Sandoval'];
 
@@ -158,7 +189,7 @@
   const DEFAULT_ROSTERS = initialRosters();
   const LEAGUE = TEAM_DEFS.map(d => buildTeam(d.id));
   const getTeam = id => LEAGUE.find(t => t.id === id);
-  const travelDist = (a, b) => Math.round(Math.hypot(a.x - b.x, a.z - b.z));
+  const travelDist = (a, b) => located(a) && located(b) ? Math.round(Math.hypot(a.x - b.x, a.z - b.z)) : 0;
 
   // ---------------------------------------------------------------- Constants
   const HASH_L = 23.58, HASH_R = 29.75, MID = 26.65;
@@ -193,6 +224,13 @@
   class Game {
     constructor(homeId, awayId, opts) {
       opts = opts || {};
+      if(new.target===Game){
+        const version=opts.simVersion??seasonSimulation(opts.season);
+        if(version===3)return new BalancedGame(homeId,awayId,opts);
+        if(version===2)return new Gamecast2(homeId,awayId,opts);
+        if(version!==1)throw new Error('Unsupported simulation version '+version);
+      }
+      this.simVersion=1;
       this.seed = String(opts.seed != null ? opts.seed : Math.floor(Math.random() * 1e9));
       this.playoff = !!opts.playoff;
       this.rng = makeRng('game:' + this.seed + ':' + homeId + ':' + awayId);
@@ -209,7 +247,7 @@
       this.venue = opts.venue || null;
       if (!this.venue) this.adj = [1.5, -Math.min(2.5, this.travel / 8000)];
       else {
-        const v = this.venue, tr = t => Math.round(Math.hypot(t.x - v.x, t.z - v.z));
+        const v = this.venue, tr = t => travelDist(t, v);
         this.adj = this.teams.map(t => (v.host === t.id ? 1.5 : 0) - Math.min(2.5, tr(t) / 8000));
       }
       this.score = [0, 0]; this.qs = [[0, 0, 0, 0], [0, 0, 0, 0]];
@@ -753,7 +791,7 @@
       return res;
     }
 
-    passPlay(depth) {
+    passPlay(depth, read) {
       const o = this.poss, d = 1 - o, rng = this.rng;
       const qb = this.P(o, 'QB');
       const a = this.abs(this.ball, o), dr = this.dir(o), side = this.attackRight(o) ? 1 : -1;
@@ -761,11 +799,13 @@
       res.path = [{ x: a - dr * 1, y: this.ballY }, { x: a - dr * 7, y: this.ballY + rng.gauss(0, 1), m: 'carry' }];
       const dropX = a - dr * 7;
       // sack / scramble
-      const sackP = clamp(0.064 + (this.R(d, 'rush') - this.R(o, 'ol')) / 250 - (qb.r - 75) / 600 + (depth === 'deep' || depth === 'hail' ? 0.02 : 0), 0.025, 0.12);
+      const sackP = read
+        ? clamp(.018 + read.pressure * .15 + (depth === 'deep' ? .014 : 0), .018, .19)
+        : clamp(0.064 + (this.R(d, 'rush') - this.R(o, 'ol')) / 250 - (qb.r - 75) / 600 + (depth === 'deep' || depth === 'hail' ? 0.02 : 0), 0.025, 0.12);
       const r0 = rng.f();
       if (r0 < sackP) {
         const loss = clamp(Math.round(rng.gauss(7, 2.5)), 1, 15);
-        const sacker = rng.chance(0.72) ? rng.pick(this.on(d, 'DL')) : rng.pick(this.on(d, 'LB'));
+        const sacker = read ? read.rusher : rng.chance(0.72) ? rng.pick(this.on(d, 'DL')) : rng.pick(this.on(d, 'LB'));
         res.kind = 'sack'; res.gain = -loss; res.sack = true; res.tackler = sacker;
         res.desc = `${qb.short} sacked at`;
         res.stats.push([qb, 'sk', 1], [qb, 'sky', loss], [sacker, 'sacks', 1], [sacker, 'tk', 1]);
@@ -776,13 +816,13 @@
         res.noTackler = true;
         return res;
       }
-      if (r0 < sackP + 0.035 && depth !== 'hail') {
+      if (r0 < sackP + (read?.scramble ?? 0.035) && depth !== 'hail') {
         const y = clamp(Math.round(rng.gauss(5, 4)), -1, 25) + (rng.chance(0.08) ? Math.round(rng.exp(10)) : 0);
         res.kind = 'run'; res.gain = y; res.carrier = qb; res.scramble = true;
         res.desc = `${qb.short} scrambles ${rng.pick(['left end', 'right end', 'up the middle'])}`;
         res.stats.push([qb, 'ra', 1], [qb, 'ry', y], [qb, 'rlng', y, 'max']);
         res.oob = rng.chance(0.4);
-        res.tackler = this.tackler(d, 'run');
+        res.tackler = read?.rusher ?? this.tackler(d, 'run');
         res.endY = res.oob ? (rng.chance(0.5) ? 0 : 53.3) : clamp(this.ballY + rng.gauss(0, 10), 2, 51);
         res.ignorePathEnd = true;
         return res;
@@ -798,7 +838,7 @@
       // target
       const tPool = [[this.P(o, 'WR', 0), 0.26], [this.P(o, 'WR', 1), 0.2], [this.P(o, 'WR', 2), 0.13], [this.P(o, 'WR', 3), 0.03], [this.P(o, 'TE', 0), 0.17], [this.P(o, 'TE', 1), 0.03], [this.P(o, 'RB', 0), 0.13], [this.P(o, 'RB', 1), 0.05]];
       if (depth === 'deep' || depth === 'hail') { tPool[4][1] = 0.08; tPool[6][1] = 0.01; tPool[7][1] = 0; tPool[0][1] = 0.35; }
-      const tgt = rng.wpick(tPool.map(x => x[0]), tPool.map(x => x[1]));
+      const tgt = read?.receiver ?? rng.wpick(tPool.map(x => x[0]), tPool.map(x => x[1]));
       let air;
       const toGoal = 100 - this.ball;
       if (depth === 'hail') air = toGoal + rng.int(0, 5);
@@ -806,9 +846,9 @@
       else if (depth === 'med') air = rng.int(10, 19);
       else air = rng.int(20, 40);
       air = Math.min(air, toGoal + 9);
-      const dirName = rng.pick(['left', 'middle', 'right']);
+      const dirName = read ? ['left','middle','right'][read.side+1] : rng.pick(['left', 'middle', 'right']);
       const lateral = dirName === 'left' ? -1 : dirName === 'right' ? 1 : 0;
-      const ty = clamp(this.ballY + lateral * side * rng.int(6, 20) + rng.gauss(0, 3), 1.5, 51.8);
+      const ty = read ? read.breakY : clamp(this.ballY + lateral * side * rng.int(6, 20) + rng.gauss(0, 3), 1.5, 51.8);
       const depthName = depth === 'short' ? 'short' : 'deep';
       const edge = ((this.R(o, 'qb') * 0.6 + tgt.r * 0.4) - this.R(d, 'cov')) / 10;
       let comp = depth === 'short' ? 0.765 : depth === 'med' ? 0.56 : depth === 'deep' ? 0.36 : 0.06;
@@ -816,13 +856,17 @@
       comp += edge * 0.03;
       let intP = depth === 'short' ? 0.016 : depth === 'med' ? 0.03 : depth === 'deep' ? 0.05 : 0.2;
       intP -= edge * 0.004;
+      if(read){
+        comp=clamp(comp+read.edge,.025,.94);
+        intP=clamp(intP-read.edge*.08,.006,.26);
+      }
       res.target = tgt;
       res.stats.push([qb, 'pa', 1], [tgt, 'tgt', 1]);
       const catchX = a + dr * Math.min(air, toGoal + 9);
       const x = rng.f();
       const peak = depth === 'short' ? 2.5 : depth === 'med' ? 5 : 10;
       if (x < intP) {
-        const picker = rng.wpick([rng.pick(this.on(d, 'CB')), rng.pick(this.on(d, 'S')), rng.pick(this.on(d, 'LB'))], [0.55, 0.35, 0.1]);
+        const picker = read?.marker ?? rng.wpick([rng.pick(this.on(d, 'CB')), rng.pick(this.on(d, 'S')), rng.pick(this.on(d, 'LB'))], [0.55, 0.35, 0.1]);
         res.int = { by: picker, air };
         res.desc = `${qb.short} pass ${depthName} ${dirName} intended for ${tgt.short} INTERCEPTED by ${picker.short}`;
         res.path.push({ x: catchX, y: ty, m: 'air', h: peak });
@@ -835,13 +879,14 @@
         else if (depth === 'med') yac = Math.round(rng.exp(2.6));
         else yac = Math.round(rng.exp(4));
         if (rng.chance(0.04)) yac += Math.round(rng.exp(15));
+        if(read)yac=Math.max(0,Math.round(yac+read.yac));
         let gain = air + yac;
         res.complete = true; res.gain = gain; res.air = air;
         res.desc = `${qb.short} pass ${depthName} ${dirName} to ${tgt.short}`;
         res.stats.push([qb, 'pc', 1], [qb, 'py', gain], [tgt, 'rec', 1], [tgt, 'recy', gain], [tgt, 'reclng', gain, 'max']);
         res.carrier = tgt;
         res.oob = rng.chance(this.hurry(o) ? 0.4 : 0.18);
-        res.tackler = this.tackler(d, air >= 15 ? 'deep' : 'pass');
+        res.tackler = read?.marker ?? this.tackler(d, air >= 15 ? 'deep' : 'pass');
         if (rng.chance(0.007)) res.fumble = { by: tgt, lost: rng.chance(0.55), forcer: res.tackler };
         res.path.push({ x: catchX, y: ty, m: 'air', h: peak });
         res.endY = res.oob ? (ty < MID ? 0 : 53.3) : clamp(ty + rng.gauss(0, 5), 1, 52.3);
@@ -849,7 +894,7 @@
       }
       // incomplete (maybe DPI)
       res.incomplete = true; res.gain = 0;
-      const defender = rng.pick(this.on(d, rng.chance(0.7) ? 'CB' : 'S'));
+      const defender = read?.marker ?? rng.pick(this.on(d, rng.chance(0.7) ? 'CB' : 'S'));
       res.desc = `${qb.short} pass incomplete ${depthName} ${dirName} to ${tgt.short}${rng.chance(0.35) ? ' (' + defender.short + ')' : ''}`;
       if (rng.chance(0.09)) res.stats.push([defender, 'pd', 1]);
       res.path.push({ x: catchX + dr * rng.int(1, 4), y: clamp(ty + rng.gauss(0, 3), -1, 54), m: 'air', h: peak });
@@ -1235,6 +1280,245 @@
     }
   }
 
+  // Simulation versions are independent of the league/API schema version.
+  // The conference split changes scheduling, not the rules of play.
+  // Revisions 2 and 3 remain readable for broadcasts that already started.
+  function seasonSimulation() { return 1; }
+  function fixtureSimulation(game, now) {
+    const started = game.result || (game.airStart != null && game.airStart <= now);
+    return started ? (game.simVersion ?? 1) : seasonSimulation();
+  }
+
+  const traits = ['speed','strength','accuracy','awareness','agility','tackling','stamina'];
+  function playerSkills(p) {
+    // Derive stable attributes for existing players without migrating stored rosters.
+    const dice = makeRng('skills:2:' + p.id);
+    return Object.fromEntries(traits.map(key => {
+      const offset = dice.int(-9,9);
+      return [key, clamp(p.skills?.[key] ?? p.r + offset, 30, 99)];
+    }));
+  }
+  function coaching(id) {
+    const styles = [
+      ['Vertical', .075, .12, .12], ['Power run', -.13, -.04, .03],
+      ['West Coast', .11, -.09, -.04], ['Balanced', 0, 0, 0],
+      ['Ball control', -.065, -.07, -.15], ['Spread', .09, .04, .17]
+    ];
+    const [name, pass, deep, risk] = styles[hashStr('coach:'+id)%styles.length];
+    return {name,pass,deep,risk};
+  }
+
+  // Both versions share officiating, clock, special teams, injury handling and
+  // accounting. Version 2 changes decisions and the physical contests at the snap.
+  class Gamecast2 extends Game {
+    constructor(home,away,opts) {
+      super(home,away,opts);
+      this.simVersion=2;
+      this.skills=new Map();
+      this.load=new Map();
+      this.staff=this.teams.map(t=>coaching(t.id));
+      this.form=this.teams.map(()=>({run:0,pass:0,confidence:0,passRate:.56}));
+    }
+    skill(p,key) {
+      if(!this.skills.has(p.id)) this.skills.set(p.id,playerSkills(p));
+      const fatigue=this.load.get(p.id)||0;
+      return this.skills.get(p.id)[key] - (key==='stamina'?0:Math.max(0,fatigue-25)*.21);
+    }
+    // Rotate within position groups only. Sort copies, never the saved depth chart.
+    personnel(t,pos,n) {
+      const rank=p=>p.r-Math.max(0,(this.load.get(p.id)||0)-44)*.59;
+      return this.teams[t].depth[pos].slice().sort((a,b)=>rank(b)-rank(a)).slice(0,n);
+    }
+    units() {
+      const o=this.poss,d=1-o;
+      const front=this.personnel(d,'DL',4), lb=this.personnel(d,'LB',2);
+      const cb=this.personnel(d,'CB',3), s=this.personnel(d,'S',2);
+      return [
+        [this.P(o,'QB'),...this.personnel(o,'RB',1),...this.personnel(o,'OL',5),
+          ...this.personnel(o,'WR',3),...this.personnel(o,'TE',1)],
+        [s[0],lb[0],...front,lb[1],cb[0],cb[1],s[1],cb[2]]
+      ];
+    }
+    fourthDown(canFG,dist) {
+      const decision=super.fourthDown(canFG,dist);
+      const risk=this.staff[this.poss].risk;
+      if(this.qtr>=4||this.clock<90||this.ball<38||this.togo>4) return decision;
+      if(risk>0&&decision!=='go'&&this.rng.chance(risk*1.6)) return 'go';
+      if(risk<0&&decision==='go'&&this.rng.chance(-risk*2)) return canFG?'fg':'punt';
+      return decision;
+    }
+    callPlay(running) {
+      const call=super.callPlay(running);
+      if(!['run','pass'].includes(call.type)||call.depth==='hail') return call;
+      const o=this.poss, f=this.form[o], coach=this.staff[o];
+      const bias=clamp(coach.pass+.13*(f.pass-f.run)-.12*(f.passRate-.56),-.23,.23);
+      if(!this.hurry(o)&&!this.milk(o)&&this.down<4&&this.togo<14){
+        if(bias>0&&call.type==='run'&&this.rng.chance(bias*2)) return {type:'pass',depth:this.togo>6?'med':'short'};
+        if(bias<0&&call.type==='pass'&&this.togo<9&&this.rng.chance(-bias*2)) return {type:'run'};
+      }
+      if(call.type==='pass'&&this.ball<77&&this.rng.chance(Math.abs(coach.deep))){
+        call.depth=coach.deep>0?'deep':'short';
+      }
+      return call;
+    }
+    step() {
+      if(this.over)return null;
+      this.snap=null;
+      const ev=super.step();
+      const rest=ev.kind==='period'?65:ev.kind==='timeout'?24:ev.pre.poss!==ev.post.poss?20:0;
+      if(rest)for(const [id,n] of this.load)this.load.set(id,Math.max(0,n-rest));
+      if(ev.kind==='period')for(const f of this.form)f.confidence*=.5;
+      return ev;
+    }
+    on(t,pos) {
+      if(!this.snap)return super.on(t,pos);
+      const ids=this.snap.personnel[t===this.snap.offense?0:1];
+      const active=this.teams[t].depth[pos].filter(p=>ids.includes(p.id));
+      return active.length?active:super.on(t,pos);
+    }
+    matchup(type) {
+      const [attack,defense]=this.units();
+      const o=this.poss,f=this.form[o],rng=this.rng;
+      const blitz=rng.chance(clamp(.23+(f.passRate-.5)*.4+(this.down === 3 ? .12 : 0),.12,.54));
+      const front=rng.int(2,5);
+      const rusher=blitz?defense[rng.pick([1,6])]:defense[front];
+      const guard=attack[front+(front>3?1:0)];
+      const push=this.skill(guard,'strength')-this.skill(rusher,'strength')+this.adj[o]-this.adj[1-o];
+      const pressure=clamp(.24-push*.009+(blitz ? .19 : 0)+rng.gauss(0,.19),0,1);
+      const info=this.snap={type,offense:o,blitz,pressure:+pressure.toFixed(2),rusher:rusher.id,
+        personnel:[attack.map(p=>p.id),defense.map(p=>p.id)]};
+      return {attack,defense,info,pressure,push,rusher};
+    }
+    runPlay() {
+      const {attack,defense,info}=this.matchup('run');
+      const o=this.poss,f=this.form[o],rng=this.rng,dir=this.dir(o),x=this.abs(this.ball,o);
+      const back=attack[1];
+      // Read the five gaps. A good block creates space, a downhill linebacker
+      // shortens the time to contact. The chosen gap also drives the ball path.
+      const gaps=['left end','left tackle','up the middle','right tackle','right end'];
+      const options=gaps.map((name,i)=>{
+        const dl=defense[[2,3,3,4,5][i]], lb=defense[i<2?6:1];
+        const blocker=attack[2+i];
+        const offset=[-11,-5,0,5,11][i];
+        const block=(this.skill(blocker,'strength')-this.skill(dl,'strength'))*.055;
+        const read=(this.skill(back,'awareness')-this.skill(lb,'awareness'))*.035;
+        const fit=Math.abs(offset-(lb===defense[6]?-5:1));
+        const width=block+read+fit*.048-.24+rng.gauss(0,1.55)+(f.passRate-.56)*1.6-(info.blitz ? .38 : 0);
+        return {name,offset,width,dl,lb,blocker};
+      });
+      const gap=rng.wpick(options,options.map(g=>Math.exp(g.width*.42)));
+      const defender=gap.width<-.25?gap.dl:gap.lb;
+      const escape=(this.skill(back,'agility')-this.skill(defender,'tackling'))/10;
+      let gain=Math.round(rng.gauss(3.05+gap.width+escape*.62+f.confidence*.35,2.7));
+      const broken=gain>0&&rng.chance(clamp(.12+.026*escape,.035,.28));
+      if(broken)gain+=Math.round(rng.exp(6)+(this.skill(back,'speed')-60)*.16);
+      gain=clamp(gain,-5,75);
+      const tackler=gain>11?defense[gap.offset<0?0:9]:defender;
+      const y=clamp(this.ballY+dir*gap.offset+rng.gauss(0,2),1,52);
+      const oob=Math.abs(gap.offset)>8&&gain>4&&rng.chance(.31);
+      Object.assign(info,{lane:gap.name,blocker:gap.blocker.id,broken,space:+gap.width.toFixed(2)});
+      const res={kind:'run',carrier:back,tackler,gain,desc:back.short+' '+gap.name,
+        stats:[[back,'ra',1],[back,'ry',gain],[back,'rlng',gain,'max']],dur:rng.int(4,7),
+        oob,endY:oob?(y<MID?0:53.3):y,
+        path:[{x:x-dir,y:this.ballY},{x:x-dir*4.5,y:this.ballY,m:'carry'},
+          {x:x+dir*Math.min(1,gain),y:this.ballY+(y-this.ballY)*.45,m:'carry'}]};
+      if(rng.chance(.012))res.fumble={by:back,lost:rng.chance(.52),forcer:tackler};
+      return res;
+    }
+    passPlay(depth) {
+      const {attack,defense,info,pressure,rusher}=this.matchup('pass');
+      const qb=attack[0],rng=this.rng,f=this.form[this.poss];
+      const deep=depth==='deep'||depth==='hail';
+      // Each eligible receiver has a coverage assignment. Project both players
+      // to the break, then let QB awareness affect which window he sees.
+      const routes=[7,8,9,10,1].map((slot,i)=>{
+        const receiver=attack[slot],primary=defense[[7,8,10,1,6][i]];
+        const marker=primary===rusher?defense[0]:primary;
+        const speed=this.skill(receiver,'speed')-this.skill(marker,'speed');
+        const cut=this.skill(receiver,'agility')-this.skill(marker,'awareness');
+        const origin=[-19,19,-10,5,1.8][i], cover=[-19,19,-10,1,-5][i];
+        const bend=rng.pick([-1,1])*rng.int(2,deep?7:10);
+        const breakY=clamp(this.ballY+this.dir(this.poss)*(origin+bend),1.5,51.8);
+        const landmark=(breakY-this.ballY)*this.dir(this.poss);
+        const pursuit=Math.abs(landmark-cover)-Math.abs(landmark-origin);
+        const cushion=clamp(pursuit*.13,-.65,.65)+(info.blitz&&primary===rusher?1.1:0);
+        const space=clamp(1.45+speed*(deep ? .075 : .03)+cut*.055+cushion+rng.gauss(0,1.05),-.8,5);
+        const read=space+rng.gauss(0,clamp((107-this.skill(qb,'awareness'))*.04+pressure,.45,3));
+        return {receiver,marker,space,read,breakY,origin,cover,side:Math.abs(landmark)<4?0:Math.sign(landmark)};
+      });
+      const route=rng.wpick(routes,routes.map((r,i)=>Math.exp(r.read*.42)*[1.4,1.1,.85,deep ? .53 : .87,deep ? .1 : .72][i]));
+      const {receiver,marker,space}=route;
+      const accuracy=this.skill(qb,'accuracy')+this.adj[this.poss]+f.confidence*3;
+      const edge=(accuracy-77)*.004+(space-2.1)*.053-(pressure-.28)*.22;
+      Object.assign(info,{depth,space:+space.toFixed(2),marker:marker.id,target:receiver.id,origin:route.origin,cover:route.cover});
+      return super.passPlay(depth,{receiver,marker,rusher,edge,pressure,side:route.side,breakY:route.breakY,
+        scramble:clamp(.025+pressure*.05+(this.skill(qb,'agility')-75)*.001,.01,.095),
+        yac:(this.skill(receiver,'agility')-this.skill(marker,'tackling'))*.09+(space-2)*.7});
+    }
+    finishPlay(res) {
+      const snap=this.snap;
+      if(!snap)return super.finishPlay(res);
+      const o=this.poss,needed=this.togo,f=this.form[o];
+      const ev=super.finishPlay(res);
+      const used=new Set(snap.personnel.flat());
+      for(const [id,n] of this.load)if(!used.has(id))this.load.set(id,Math.max(0,n-12));
+      const focal=res.target||res.carrier||this.P(o,'QB');
+      if(!res.target)delete snap.target;
+      const opponent=res.int?.by||res.tackler;
+      snap.attacker=focal.id;
+      snap.defender=opponent?.id||(res.target?snap.marker:snap.rusher);
+      snap.fatigue=Math.round(this.load.get(focal.id)||0);
+      for(const [side,ids] of snap.personnel.entries()){
+        const team=this.teams[side?1-o:o];
+        for(const id of ids){
+          const p=team.players.find(p=>p.id===id);
+          if(!p)continue;
+          const base = side ? 6 : p.pos === 'QB' ? 2 : 4;
+          const work = base + (id === snap.attacker || id === snap.defender ? 7 : 0);
+          this.load.set(id,clamp((this.load.get(id)||0)+work*(1.76-this.skill(p,'stamina')/100),0,100));
+        }
+      }
+      if(!ev.text.includes('NULLIFIED')){
+        const turnover = res.int || res.fumble?.lost;
+        const converted = res.gain >= needed || ev.scoring === o;
+        const success = turnover ? -1 : converted ? 1 : res.gain >= needed * .5 ? .3 : -.7;
+        f[snap.type]=f[snap.type]*.72+success*.28;
+        f.passRate=.86*f.passRate+.14*Number(snap.type==='pass');
+        f.confidence=clamp(.82*f.confidence+.18*success,-1,1);
+      }
+      ev.matchup=snap;
+      return ev;
+    }
+  }
+
+  // Revision 3 keeps the original Gamecast 2.0 rules available to saved
+  // broadcasts. Apply diminishing returns to individual matchup advantages:
+  // one star can otherwise win the same duel at several stages of a snap.
+  class BalancedGame extends Gamecast2 {
+    constructor(home,away,opts){
+      super(home,away,opts);
+      this.simVersion=3;
+      this.adj=this.adj.map(points=>points*.8);
+      this.staff=this.staff.map(c=>({
+        name:c.name, pass:c.pass*.55, deep:c.deep*.65, risk:c.risk*.65
+      }));
+      this.club=new Map();
+      for(const t of this.teams)for(const p of t.players)this.club.set(p.id,t);
+    }
+    R(t,key){
+      return 76 + (this.teams[t].rt[key]-76)*.36 + this.adj[t];
+    }
+    skill(p,key){
+      if(!this.skills.has(p.id))this.skills.set(p.id,playerSkills(p));
+      const raw=this.skills.get(p.id)[key];
+      if(key==='stamina')return raw;
+      const rt=this.club.get(p.id)?.rt;
+      const unit=rt ? (['CB','LB','S','DL'].includes(p.pos)?rt.def:rt.off) : 76;
+      const strain=Math.max(0,(this.load.get(p.id)||0)-25);
+      return 76 + .21*(p.r-76) + .11*(raw-p.r) + .13*(unit-76) - strain*.105;
+    }
+  }
+
   function simulateGame(homeId, awayId, seed, opts) {
     const g = new Game(homeId, awayId, Object.assign({ seed }, opts || {}));
     g.simulate();
@@ -1242,9 +1526,13 @@
   }
 
   // ---------------------------------------------------------------- Season
-  // Current alignment (from Season 2): three divisions of four.
-  const DIVISIONS = [{ id: 'West', name: 'IFL West' }, { id: 'Central', name: 'IFL Central' }, { id: 'East', name: 'IFL East' }];
-  DIVISIONS.forEach(d => d.teams = LEAGUE.filter(t => t.div === d.id).map(t => t.id));
+  const regions = ['West','Central','East'];
+  const oldDivisions = regions.map(id => ({ id, name: 'IFL ' + id,
+    teams: PRE_SPLIT.filter(t => historicalRegion[t] === id) }));
+  const DIVISIONS = conferences.flatMap(conference => regions.map(region => ({
+    id: conference + '-' + region, name: conference + ' ' + region, conference,
+    teams: LEAGUE.filter(t => t.conference === conference && t.div === region).map(t => t.id)
+  })));
   // Season 1's alignment (the original eight teams), kept so that season always shows and seeds as it was played.
   const ORIGINAL8 = ['MIS', 'LAI', 'GHB', 'PAR', 'DEN', 'KYL', 'ASH', 'ARG'];
   const LEGACY_DIVISIONS = [{ id: 'West', name: 'IFL West', teams: ['MIS', 'LAI', 'ASH', 'ARG'] }, { id: 'East', name: 'IFL East', teams: ['GHB', 'PAR', 'DEN', 'KYL'] }];
@@ -1252,9 +1540,10 @@
   function divisionsFor(ids) {
     const set = new Set(ids);
     if (set.size === 8 && ORIGINAL8.every(id => set.has(id))) return LEGACY_DIVISIONS;
-    return DIVISIONS.map(d => ({ id: d.id, name: d.name, teams: d.teams.filter(id => set.has(id)) })).filter(d => d.teams.length);
+    const alignment = ids.every(id => PRE_SPLIT.includes(id)) ? oldDivisions : DIVISIONS;
+    return alignment.map(d => ({ ...d, teams: d.teams.filter(id => set.has(id)) })).filter(d => d.teams.length);
   }
-  const divName = id => (DIVISIONS.find(d => d.id === id) || LEGACY_DIVISIONS.find(d => d.id === id) || {}).name || id;
+  const divName = id => (DIVISIONS.find(d => d.id === id) || oldDivisions.find(d => d.id === id) || {}).name || id;
   // Circle-method round robin; an odd number of teams gives one bye per round.
   function rrRounds(D) {
     const n0 = D.length, a = n0 % 2 ? D.concat([null]) : D.slice(), n = a.length, rounds = [];
@@ -1270,8 +1559,26 @@
     }
     return rounds;
   }
+  // Two independent 14-week slates plus two rotating crossover weeks.
+  function conferenceSchedule(divs, seed) {
+    const groups = conferences.map(c => divs.filter(d => d.conference === c).map(d => d.teams));
+    const [a,b] = groups.map((group,i) => schedule444(group, seed + '-' + i));
+    if (a.length !== 14 || b.length !== 14) throw Error('Incomplete conference schedule');
+    const weeks = a.map((week,i) => week.concat(b[i]));
+    const [left,right] = groups.map(group => group.flat());
+    const year = Number((/^S(\d+)/.exec(seed) || [0,5])[1]) - 5;
+    for (let k = 0; k < 2; k++) {
+      const flip = (Math.floor(year / 6) + k) % 2;
+      weeks.splice(3 + 8*k, 0, left.map((l,i) => {
+        const r = right[(i + 2*year + k + 12) % 12];
+        return flip ? {home:r,away:l} : {home:l,away:r};
+      }));
+    }
+    return numberWeeks(weeks, seed, week => week);
+  }
   function makeSchedule(ids, seed) {
     const divs = divisionsFor(ids), sizes = divs.map(d => d.teams.length).join(',');
+    if (sizes === '4,4,4,4,4,4') return conferenceSchedule(divs,seed);
     if (sizes === '4,4') return schedule44(divs[0].teams, divs[1].teams, seed);
     if (sizes === '5,5') return schedule55(divs[0].teams, divs[1].teams, seed);
     if (sizes === '4,4,4') return schedule444(divs.map(d => d.teams), seed);
@@ -1471,7 +1778,7 @@
   }
   function teamRatings(rosters) {
     const out = {};
-    for (const d of TEAM_DEFS) { const t = buildTeam(d.id, rosters[d.id]); out[d.id] = { ovr: t.rt.ovr, off: t.rt.off, def: t.rt.def }; }
+    for (const d of TEAM_DEFS) { if (!rosters[d.id]) continue; const t = buildTeam(d.id, rosters[d.id]); out[d.id] = { ovr: t.rt.ovr, off: t.rt.off, def: t.rt.def }; }
     return out;
   }
 
@@ -1512,7 +1819,7 @@
 
   // ---------------------------------------------------------------- Broadcast pacing
   // Deterministic real-time timeline so every viewer (and the server) agrees on what is on screen.
-  const PACE = 0.7; // global multiplier, tuned so an average game airs in ~7 minutes
+  const PACE = 0.7; // Shared by the schedule, player and export timeline.
   function pathDur(path) {
     let tot = 0;
     for (let i = 1; i < (path ? path.length : 0); i++) {
@@ -1525,7 +1832,7 @@
   const BANNER_HOLD = { 'TOUCHDOWN': 4.2, 'PICK SIX': 4.5, 'KICK RETURN TD': 4.5, 'PUNT RETURN TD': 4.5, 'FIELD GOAL': 2.6, 'NO GOOD': 2.6, 'BLOCKED': 2.8,
     'INTERCEPTED': 3, 'FUMBLE': 3, 'TURNOVER ON DOWNS': 2.8, 'MUFFED PUNT': 3, 'BLOCKED PUNT': 3, 'ONSIDE RECOVERED': 3.2, 'SAFETY': 3.2,
     'FLAG': 2, 'INJURY': 2.6, 'XP MISSED': 2.2, '2-PT GOOD': 2.6, '2-PT FAILS': 2.2, 'TWO-MINUTE WARNING': 3, 'HALFTIME': 12, 'OVERTIME': 6, 'FINAL': 10, 'KICKOFF': 4 };
-  // Broadcast stage: regular season ~7 min, semifinals ~9 min, IFL Bowl ~14 min (slower pacing, longer celebrations and halftime).
+  // Broadcast stage: regular season ~8 min, semifinals ~10 min, IFL Bowl ~15 min (slower pacing, longer celebrations and halftime).
   const STAGE = { reg: { m: 1, big: 1, half: 1 }, semi: { m: 1.28, big: 1.15, half: 1.4 }, bowl: { m: 1.82, big: 1.4, half: 2.6 } };
   const stageOf = g => !g ? 'reg' : g.gid === 'P-F' ? 'bowl' : g.playoff ? 'semi' : 'reg';
   function eventTiming(ev, stage) {
@@ -1535,7 +1842,9 @@
     const runoff = sameQ ? Math.max(0, ev.pre.clock - ev.snapClock) : 0;
     let pre, act = 0, post = 0.75;
     if (hasPath) {
-      act = Math.min(3.6, Math.max(0.55, pathDur(ev.path) * 0.62)) + 0.1;
+      // Keep timeouts, intermissions and graphics at the original pace.
+      act = (Math.min(3.6, Math.max(0.55, pathDur(ev.path) * 0.62)) + 0.1) * 1.16;
+      post = .92; // hold the landing and release before the next formation
       pre = ev.pre.phase === 'play' ? 0.45 + runoff * 0.014 : 0.6;
     } else {
       pre = ev.kind === 'penalty' ? 0.45 + runoff * 0.014 : 0.3 + Math.min(runoff, 40) * 0.014;
@@ -1550,6 +1859,21 @@
   function timeline(events, stage) {
     let t = 0;
     return events.map(ev => { const x = eventTiming(ev, stage); const r = { start: t, pre: x.pre, act: x.act, post: x.post, dur: x.pre + x.act + x.post }; t += r.dur; return r; });
+  }
+  function exhibitionTimeline(events,stage='reg') {
+    const tl=timeline(events,stage);
+    let at = 0;
+    for (const [index,slot] of tl.entries()) {
+      slot.start = at;
+      slot.act *= 1.56;
+      const event = events[index];
+      if (/^BLOCKED/.test(event.banner)) slot.act = Math.max(slot.act, 2440);
+      else if (/FUMBLES|MUFFED/.test(event.text)) slot.act += 720;
+      else if (event.kind === 'punt') slot.act += 440;
+      slot.dur = slot.pre + slot.act + slot.post;
+      at += slot.dur;
+    }
+    return tl;
   }
   function gameDuration(g, stage) { const tl = timeline(g.events, stage); return tl.length ? tl[tl.length - 1].start + tl[tl.length - 1].dur : 0; }
 
@@ -1586,19 +1910,34 @@
   }
   function divisionStandings(games) {
     const all = standings(games);
-    return divisionsFor(all.map(r => r.id)).map(d => ({ id: d.id, name: d.name, rows: all.filter(r => r.div === d.id) }));
+    return divisionsFor(all.map(r => r.id)).map(d => ({ id: d.id, name: d.name, conference: d.conference, rows: all.filter(r => r.div === d.id) }));
   }
   // Four playoff teams: every division winner (seeded by record), then the best remaining teams as wild cards.
   const PLAYOFF_TEAMS = 4;
   function playoffSeeds(games) {
     const divs = divisionStandings(games);
+    if (!divs[0]?.conference) return seedGroup(divs, standings(games));
+    return conferences.flatMap(conference => seedGroup(
+      divs.filter(d => d.conference === conference),
+      standings(games).filter(r => getTeam(r.id).conference === conference)
+    ).map(row => ({ ...row, conference })));
+  }
+  function seedGroup(divs, ranked) {
     const winners = divs.map(d => d.rows[0]).sort(cmpTeams);
     const wid = winners.map(r => r.id);
-    const rest = standings(games).filter(r => !wid.includes(r.id)).slice(0, Math.max(0, PLAYOFF_TEAMS - winners.length));
+    const rest = ranked.filter(r => !wid.includes(r.id)).slice(0, Math.max(0, PLAYOFF_TEAMS - winners.length));
     return winners.concat(rest).map((r, i) => ({ id: r.id, seed: i + 1, how: i < winners.length ? divName(r.div) + ' champion' : 'Wild card' }));
   }
 
-  const API = { TEAMS: LEAGUE, stageOf, STAGE, winProb, pregameWinProb, WP, DEFAULT_ROSTERS, initialRosters, buildTeam, offseason, teamRatings, STARTERS, POSITIONS, DIVISIONS, divName, divisionStandings, playoffSeeds, timeline, standings, gameDuration, eventTiming, VERSION: 5, expansionRoster, ORIGINAL_TEAMS: ORIGINAL8, divisionsFor, LEGACY_DIVISIONS, PLAYOFF_TEAMS, getTeam, travelDist, Game, simulateGame, makeSchedule, makeRng, fmtClock, qName, ORD, PEN };
+  function roundName(gid) {
+    const m = /^P-(OFC|RFC)-(SF[12]|CC)$/.exec(gid);
+    return m ? m[1] + (m[2] === 'CC' ? ' Championship' : ' Semifinal') : 'IFL Playoffs · Semifinal';
+  }
+  function destination(gid) {
+    const m = /^P-(OFC|RFC)-SF/.exec(gid);
+    return m ? m[1] + ' Championship' : 'IFL Bowl';
+  }
+  const API = { fixtureSimulation, seasonSimulation, playerSkills, coaching, roundName, destination, PRE_SPLIT, located, conferences, TEAMS: LEAGUE, stageOf, STAGE, winProb, pregameWinProb, WP, DEFAULT_ROSTERS, initialRosters, buildTeam, offseason, teamRatings, STARTERS, POSITIONS, DIVISIONS, divName, divisionStandings, playoffSeeds, timeline, exhibitionTimeline, standings, gameDuration, eventTiming, VERSION: 5, expansionRoster, ORIGINAL_TEAMS: ORIGINAL8, divisionsFor, LEGACY_DIVISIONS, PLAYOFF_TEAMS, getTeam, travelDist, Game, simulateGame, makeSchedule, makeRng, fmtClock, qName, ORD, PEN };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.IFL = API;
 })(typeof window !== 'undefined' ? window : globalThis);

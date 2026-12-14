@@ -1,0 +1,315 @@
+/* Shared league palette, navigation and type */
+:root {
+  --bg:#edf1f7; --text:#12213a; --text-2:#263854; --muted:#52647d;
+  --surface-2:#f5f8fc; --surface-3:#e3eaf3; --border:#d9e1eb; --border-2:#c0ccdf;
+  --nav:#091426; --nav-muted:#b7c4da; --accent:#1761ce; --link:#1254b6;
+  --r:12px; --r-s:7px; --shadow:0 3px 8px #081c4108;
+}
+:root[data-theme=dark] {
+  --bg:#080f1c; --surface:#111d30; --surface-2:#16243a; --surface-3:#20324d;
+  --text:#f2f6ff; --text-2:#dce7fa; --muted:#a3b4cd; --border:#243551; --border-2:#364d6b;
+  --chip:#233650; --accent:#69adff; --link:#8abeff; --nav:#091426;
+  --nav-muted:#b7c4da; --shadow:0 5px 16px #0001; --texture:none;
+}
+.nav {border-bottom:1px solid #25354f}
+.brand .wm i {color:#89bfff;font-style:inherit}
+.brand .leagueCrest {width:42px;height:46px;object-fit:contain}
+@media(max-width:600px){.brand .leagueCrest{width:33px;height:36px}}
+nav.tabs button.on::after {bottom:0;background:#72b5ff}
+nav.tabs button.on {background:#ffffff09}
+@media(min-width:1050px){.nav .in{height:66px}.wrap{padding-top:22px}}
+.btn.primary {background:#205ecb;color:white;border-color:transparent}
+.panel .hd {padding:15px 17px}
+.panel .hd h3,.pagehd h2,.seasonHead h1,.identity b {
+  font-family:'Barlow Condensed','Arial Narrow',Impact,sans-serif;
+  text-transform:uppercase;letter-spacing:.015em;font-weight:800;line-height:1;
+}
+.panel .hd h3 {font-size:21px}
+.pagehd h2 {font-size:34px}
+.pagehd {margin:8px 0 20px;align-items:center}
+.homegrid,.sgrid,.teamchips {gap:16px}
+.homegrid .card[style*="margin-bottom"] {margin-bottom:16px!important}
+.herocard {margin-bottom:16px}
+.herocard .hhd {background:#182c4b}
+.herocard .hbody {background:linear-gradient(112deg,var(--surface-2),transparent 40%,var(--surface-2))}
+.card.panel {overflow:hidden}
+table.t {font-variant-numeric:tabular-nums}
+table.t tr:hover td {background:var(--surface-2)}
+/* Conference directory */
+.seasonHead,.identity {display:flex;align-items:center;gap:14px}
+.seasonHead {justify-content:space-between;margin:4px 0 18px}
+.seasonHead small,.identity small,.phase,.tplab {font-size:11px;letter-spacing:.105em;text-transform:uppercase;font-weight:800}
+.seasonHead small {color:var(--muted)}
+.seasonHead h1 {margin:4px 0 0;font-size:clamp(30px,4vw,48px)}
+.phase {color:var(--text-2);background:var(--surface);border:1px solid var(--border);padding:8px 12px;border-radius:20px;flex-shrink:0}
+.phase::before {content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#ffb446;margin-right:8px}
+.conferenceGrid,.trees {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:18px}
+.OFC,[data-conf=OFC] {--color:#559fff;--deep:#124697;--base:#0c244e}
+.RFC,[data-conf=RFC] {--color:#ff8457;--deep:#aa371e;--base:#441928}
+.conference {color:white;padding:18px;border-radius:var(--r);position:relative;overflow:hidden;
+  background:repeating-linear-gradient(117deg,transparent 0 20px,#ffffff08 20px 21px),linear-gradient(117deg,var(--deep),var(--base))}
+.confMark {display:block;flex:none;object-fit:contain}
+.conference h2 {margin:0}
+.identity {width:100%;text-align:left;color:inherit;cursor:pointer;background:none;padding:0;border:0}
+.identity .confMark {filter:drop-shadow(0 3px 4px #06112955)}
+.identity b {font-size:42px;letter-spacing:-.02em;padding-right:15px;border-right:1px solid #ffffff50}
+.RFC .identity b {font-style:italic}
+.confArrow {width:22px;flex:none;margin-left:auto;opacity:.72}
+.identity:hover .confArrow,.identity:focus-visible .confArrow {opacity:1;transform:translateX(3px)}
+.identity:focus-visible {outline-color:white}
+.identity .confName {font-size:17px;line-height:1.2;margin:0 0 3px;font-weight:800;letter-spacing:-.03em}
+.identity small {display:block;margin-top:5px;color:#ffffffce}
+.tplab,.tree strong,.filters button,.seedHeading,.thero .affiliation {display:flex;align-items:center;gap:8px}
+.tplab,.tree strong,.seedHeading {color:var(--text)}
+.seedHeading {font-size:13px;font-weight:800;margin:16px 0 4px}
+.tree strong {font-size:16px;letter-spacing:.025em;text-transform:uppercase}
+.thero .sub.affiliation {opacity:1}
+.gm .tag .confMark {display:inline-block;vertical-align:middle;margin-right:6px}
+.stagebar:is(.OFC,.RFC),.evbanner:is([data-conf=OFC],[data-conf=RFC]) {background:linear-gradient(110deg,var(--deep),var(--base))}
+.stagebar:is(.OFC,.RFC) .ttl small,.evbanner:is([data-conf=OFC],[data-conf=RFC]) b {color:#fff}
+.evbanner:is([data-conf=OFC],[data-conf=RFC]) .btn {background:white;border-color:white;color:var(--base)}
+.stagebar .ttl {min-width:0;flex:1 1 190px}
+.filters button:is(.OFC,.RFC)[aria-pressed=true] {background:var(--deep);color:#fff;border-color:var(--deep)}
+.tpgrp {background:var(--surface);border:1px solid var(--border);padding:14px;border-radius:var(--r)}
+.tplab {margin:0 0 12px;font-size:12px}
+.tp {background:var(--surface-2);padding:10px 7px}
+.tp.vacant {border:1px dashed var(--border-2);color:var(--muted)}
+.filters {display:flex;gap:4px;flex-wrap:wrap}
+.filters button {justify-content:center;gap:6px;font-size:12px;font-weight:800;background:var(--surface-2);border:1px solid var(--border);border-radius:20px;padding:7px 16px;cursor:pointer}
+.filters button[aria-pressed=true] {background:var(--text);color:var(--surface)}
+#standingFilters:not(:empty) {padding:14px 14px 0;scroll-margin-top:160px}
+.trees {padding:15px;margin:0}
+.tree {display:grid;gap:8px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.tree .br-m:last-child {border-color:var(--color)}
+.titleGame {max-width:380px;margin:0 auto 16px;padding:0 14px}
+.titleGame .br-m {border-color:var(--gold)}
+.bracket.split {display:flex;flex-wrap:wrap}
+@media(min-width:1021px){.teamchips{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:1000px){.conferenceGrid{grid-template-columns:1fr;gap:10px}.marks button{max-height:50px}.marks .crest{max-width:42px}}
+@media(min-width:1001px) and (max-width:1120px){
+  .identity{gap:9px}.identity b{font-size:35px;padding-right:10px}
+  .identity .confName{font-size:15px}
+}
+@media(max-width:600px){
+  .conference{padding:12px}.identity .confMark{width:50px;height:50px}.identity .confName{font-size:14px}
+  .seasonHead{align-items:flex-start;flex-direction:column;gap:7px}.phase{padding:3px 9px;font-size:10px}
+
+  .trees{grid-template-columns:1fr}.teamchips{grid-template-columns:minmax(0,1fr)}
+  .tpgrp{padding:10px}.tpgrid{gap:5px}.tp{gap:6px}
+}
+
+.sect:is(.OFC,.RFC,[data-conf=OFC],[data-conf=RFC])::before {display:none}
+
+.homegrid > *, .sgrid > *, .hgrid > *, .gcgrid > *, .conferenceGrid > * {min-width:0}
+@media(max-width:600px){
+  .conferenceGrid,.homegrid,.sgrid,.hgrid {grid-template-columns:minmax(0,1fr)}
+  .identity {gap:10px}
+  .identity b {font-size:32px;padding-right:10px}
+  .confArrow {width:17px}
+  .filters button {padding:6px 12px}
+  .nav .in {gap:0}
+  nav.tabs {height:auto;display:grid;grid-template-columns:repeat(5,1fr);padding:0 6px}
+  nav.tabs button {height:32px;padding:0 2px}
+  .brand {height:43px}
+}
+@media(max-width:450px){.identity b{display:none}}
+
+/* Season 5 film */
+.seasonActions {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#watchFilm {display:inline-flex;align-items:center;gap:9px;padding:9px 15px;border-radius:22px;
+  color:#fff;background:linear-gradient(112deg,#114caa,#122649 65%,#9c301e);border:1px solid #5997eb;
+  font:inherit;font-size:13px;font-weight:800;cursor:pointer}
+#watchFilm:hover {filter:brightness(1.2)}
+#watchFilm::before {content:'';border-block:6px solid transparent;border-left:9px solid white}
+#splitFilm {width:min(1120px,96vw);max-height:96dvh}
+#splitFilm::backdrop {background:#020916db}
+#splitFilm a {margin-left:auto;color:var(--link);font-size:13px;font-weight:700}
+#splitFilm video {display:block;width:100%;aspect-ratio:16/9;max-height:max(150px,calc(96dvh - 176px));background:#040916}
+#splitFilm details {padding:12px 18px;font-size:14px;line-height:1.55}
+#splitFilm summary {cursor:pointer;font-weight:700}
+
+#filmTitle span {margin-left:7px;color:var(--muted);font-size:11px;letter-spacing:.07em}
+.filmChapters {display:grid;grid-template-columns:repeat(10,minmax(0,1fr));background:var(--border);gap:1px;border-bottom:1px solid var(--border)}
+.filmChapters button {background:var(--surface-2);border:0;border-top:3px solid transparent;
+  padding:9px 5px 11px;font:inherit;font-weight:700;font-size:13px;color:var(--text);cursor:pointer}
+.filmChapters span {display:block;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;margin-bottom:3px}
+.filmChapters button:hover {background:var(--surface-3)}
+.filmChapters [aria-current] {border-top-color:var(--accent);background:var(--surface)}
+.filmChapters [aria-current] span {color:var(--accent)}
+@media(max-width:1000px){
+  .filmChapters {grid-template-columns:repeat(5,minmax(0,1fr))}
+  .filmChapters button {font-size:12px;padding-inline:2px}
+  #filmTitle span {display:block;margin:2px 0 0;font-size:10px}
+  #splitFilm .vhd {padding:8px 12px}
+  #splitFilm a {font-size:12px}
+}
+/* Season hub */
+.seasonHead h1 {font-size:clamp(29px,3vw,39px)}
+.seasonHead small {font-size:10px}
+.phase {letter-spacing:.06em}
+.conference {background:var(--surface);color:var(--text);border:1px solid var(--border);padding:0;box-shadow:var(--shadow)}
+.identity {padding:14px 20px;gap:14px;background:linear-gradient(112deg,var(--deep) -42%,var(--base) 81%);color:white}
+.identity small {font-size:10px;letter-spacing:.07em}
+.regions {padding:4px 16px}
+.region {display:grid;grid-template-columns:74px repeat(4,minmax(0,1fr));gap:4px;align-items:center;padding:6px 0}
+.region+.region {border-top:1px solid var(--border)}
+.region h3 {margin:0;color:var(--muted);font:800 11px Inter,sans-serif;letter-spacing:.065em;text-transform:uppercase}
+.region button {display:flex;align-items:center;justify-content:center;gap:7px;min-width:0;background:transparent;
+  font:800 12px Inter,sans-serif;color:inherit;cursor:pointer;border:none;border-radius:6px;padding:5px 0}
+.region .vacancy {color:var(--muted);font-weight:600}
+.vacancy i {display:grid;place-items:center;width:26px;height:26px;border:1px dashed var(--border-2);border-radius:50%;font:16px Inter,sans-serif}
+.region button:hover,.region button:focus-visible {background:var(--surface-3)}
+.region button:hover .crest {transform:translateY(-2px) scale(1.09)}
+.polarStory {isolation:isolate;position:relative;display:grid;grid-template-columns:3fr 2fr;overflow:hidden;
+  color:#fff;margin:0 0 18px;border-radius:14px;background:linear-gradient(110deg,#091934 18%,#103460 61%,#3f91d4)}
+.polarStory::before,.polarStory::after {content:"";position:absolute;inset:0;z-index:-1}
+.polarStory::before {background:linear-gradient(116deg,transparent 58%,#b5e7ff40 58% 59%,transparent 59% 61%,#96eaff24 61% 77%,transparent 77% 79%,#83dbff4a 79% 81%,transparent 81%)}
+.polarStory::after {background:linear-gradient(100deg,#12213e00 40%,#92dcff87);clip-path:polygon(25% 100%,52% 56%,56% 65%,63% 28%,68% 52%,74% 21%,84% 61%,95% 16%,100% 49%,100% 100%)}
+.storyCopy {padding:26px 0 26px 30px}
+.storyCopy small {display:flex;align-items:center;gap:10px;color:#a9d8ff;font-size:11px}
+.storyCopy h2 {margin:8px 0;font:800 clamp(32px,3.8vw,56px)/1 'Barlow Condensed',Impact,sans-serif;text-transform:uppercase}
+.storyCopy p {font-size:14px;line-height:1.55;max-width:65ch;color:#d4e4f9;margin:12px 0 18px}
+.storyCopy button {font:800 13px Inter,sans-serif;background:#f7fbff;color:#11345c;border:none;padding:10px 16px;border-radius:7px;cursor:pointer}
+.storyCopy button span {margin-left:10px}
+.polarArt {position:relative;display:grid;place-items:center}
+.polarArt strong {position:absolute;font:italic 800 clamp(128px,20vw,275px)/1 'Barlow Condensed',Impact,sans-serif;color:#c2edff20;letter-spacing:-.04em}
+.polarArt .crest {position:relative;filter:drop-shadow(0 10px 12px #05152e6b);transform:rotate(-8deg)}
+.opening .homegrid {grid-template-columns:minmax(0,1.45fr) minmax(345px,1fr)}
+.opening .hl .hs2 {line-height:1.55}
+.opening .hl .hh {font-size:16px}
+.opening .hls .hl {padding:18px}
+@media(max-width:1040px){
+  .region {grid-template-columns:64px repeat(4,minmax(0,1fr))}
+  .regions {padding:3px 10px}
+  .region button {font-size:11px;gap:4px}
+  .identity {padding:12px}
+}
+@media(max-width:880px){
+ .conferenceGrid,.opening .homegrid {grid-template-columns:minmax(0,1fr)}
+ .polarArt .crest {width:140px!important;height:140px!important}
+ .storyCopy {padding:20px 0 20px 20px}
+ .opening .homegrid aside {grid-row:1}
+}
+@media(max-width:600px){
+ .seasonHead {gap:12px}
+ .polarStory {display:block}
+ .storyCopy {padding:18px}
+ .storyCopy h2 {width:69%;margin-top:14px}
+ .storyCopy p {margin:20px 0 14px;font-size:13px}
+ .polarArt {position:absolute;right:5%;top:30px}
+ .polarArt strong {display:none}
+ .polarArt .crest {width:80px!important;height:80px!important}
+ .polarStory::after {bottom:55%;opacity:.5}
+ .region button {flex-direction:column;gap:3px;font-size:10px}
+ .region h3 {font-size:10px}
+ .identity .confMark {width:42px;height:42px}
+ .conference {padding:0}
+ .region {padding:3px 0}
+}
+@media(prefers-reduced-motion:no-preference){
+ .view.on {animation:pageIn .25s ease-out}
+ .btn,.region .crest,.tp,.confArrow,.gm,.storyCopy button {transition:background .16s,box-shadow .16s,transform .2s}
+ .storyCopy button:hover,.btn:hover,.tp:hover {transform:translateY(-2px)}
+ .gm:hover {border-color:var(--border-2);box-shadow:var(--shadow)}
+ @keyframes pageIn {from{opacity:0;transform:translateY(6px)}}
+}
+
+/* Gamecast replay and live graphics */
+#banner.g-big {
+  isolation:isolate;width:max-content;max-width:94%;min-width:52%;border:0;border-bottom:3px solid var(--tc2);
+  background:linear-gradient(112deg,color-mix(in srgb,var(--tc) 72%,#0b1427) 0%,#0b1528 64%);
+  color:white;gap:2.4cqw;padding:4.7cqw 3cqw 2.4cqw;overflow:hidden;
+  box-shadow:0 12px 40px #02091680;border-radius:1.2cqw;
+}
+#banner .t1 {font:italic 800 clamp(19px,5.15cqw,65px)/1 'Barlow Condensed',Impact,sans-serif}
+#banner .t2 {font-size:clamp(9px,1.56cqw,16px);line-height:1.3}
+#banner .crest {width:9cqw!important;height:9cqw!important;flex:none;filter:drop-shadow(0 5px 5px #0005)}
+.playCopy {flex:1}
+.playLabel {position:absolute;top:1.6cqw;left:14.4cqw;font-size:clamp(8px,1.42cqw,16px);font-weight:900;color:#ffdc76;letter-spacing:.13em}
+.playArt {width:11cqw;flex:none;margin-top:-1.6cqw}
+.playArt svg {display:block;width:100%;overflow:visible}
+.sparks {position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:-1}
+.sparks i {position:absolute;top:-10px;width:.65cqw;height:1.3cqw;background:var(--tc2);opacity:0}
+.sparks i:nth-child(3n){background:#ffd564}
+.sparks i:nth-child(4n){background:white}
+@media(prefers-reduced-motion:no-preference){
+ #banner.show .playCopy {animation:playSlide .4s cubic-bezier(.16,.88,.36,1) both}
+ #banner.show .crest {animation:badgePop .58s cubic-bezier(.16,1.29,.43,1) both}
+ #banner.show::after {
+   content:'';position:absolute;inset:0;background:linear-gradient(108deg,transparent 35%,#fff4 50%,transparent 62%);
+   animation:glint 1.08s ease-out both;pointer-events:none
+ }
+ #banner.show .kick .flight {animation:fieldGoal 1.03s cubic-bezier(.16,.56,.52,1) both}
+ #banner.show .uprights {animation:uprights .42s ease-out both}
+ #banner.show .return .reversal {stroke-dasharray:190;animation:drawReturn .72s ease both}
+ #banner.show .return .flight {animation:turnBack .81s ease-out both}
+ #banner.show .score .flight {animation:breakAway .73s ease-out both}
+ #banner.show .rush {animation:playSlide .27s ease-out both}
+ #banner.show .hand {transform-origin:45px 40px;animation:spinClock .9s ease-out both}
+ #banner.show .sparks i {animation:paper var(--fall) var(--delay) ease-in both}
+ .g-low.show .t1 {animation:playSlide .31s ease-out}
+ .g-low.fd.show .t1 {animation:badgePop .37s ease-out}
+ .g-low.flag.show .crest {animation:flagTilt .38s ease-out}
+ @keyframes flagTilt {30%{transform:rotate(-18deg)}70%{transform:rotate(12deg)}}
+ @keyframes playSlide {from{opacity:0;transform:translateX(-2.8cqw);clip-path:inset(0 100% 0 0)}to{opacity:1;clip-path:inset(0)}}
+ @keyframes badgePop {from{opacity:0;transform:scale(.36) rotate(-17deg)}to{opacity:1;transform:none}}
+ @keyframes glint {from{transform:translateX(-108%)}to{transform:translateX(112%)}}
+ @keyframes fieldGoal {from{transform:translate(-5px,64px);opacity:0}55%{transform:translate(0,-14px)}to{transform:translate(0,-10px)}}
+ @keyframes uprights {from{transform:translateY(50px);opacity:0}}
+ @keyframes drawReturn {from{stroke-dashoffset:190}to{stroke-dashoffset:0}}
+ @keyframes turnBack {0%{opacity:0;transform:translate(-54px,-25px)}45%{opacity:1;transform:translate(25px,-12px)}100%{transform:translate(-3px,1px)}}
+ @keyframes breakAway {0%{opacity:0;transform:translateX(-88px)}75%{transform:translateX(20px)}100%{transform:translateX(10px)}}
+ @keyframes spinClock {to{transform:rotate(360deg)}}
+ @keyframes paper {0%{opacity:0}15%{opacity:.9}85%{opacity:.69}100%{opacity:0;transform:translate(calc(8cqw * var(--wind)),55cqw) rotate(620deg)}}
+}
+@media(prefers-reduced-motion:reduce){.g-big,.g-low {transition:none}}
+
+.clubHistory { margin: 16px 18px 0; border-left: 3px solid var(--muted); padding-left: 14px; color: var(--muted); font-size: 14px; line-height: 1.55; }
+.clubHistory strong { display: block; color: var(--text); }
+
+.clubProgress {display:grid;grid-template-columns:1fr 1fr;gap:22px;padding:18px;border-bottom:1px solid var(--border)}
+.clubProgress h3 {margin:0;font:800 22px 'Barlow Condensed',sans-serif;text-transform:uppercase}
+.clubProgress p {margin:5px 0 0;color:var(--muted);font-size:12px}
+.clubChanges,.clubTrend {display:flex;gap:12px}
+.clubChanges {margin:14px 0;justify-content:space-between;max-width:380px}
+.clubChanges small,.clubTrend small {display:block;color:var(--muted);font-size:11px;font-weight:650}
+.clubChanges b {font:800 28px 'Barlow Condensed',sans-serif}
+.clubChanges span {font-weight:750;color:var(--muted);font-size:12px}
+.clubChanges .gain {color:var(--good)}
+.clubChanges .loss {color:var(--bad)}
+.clubTrend {height:133px;align-self:center;gap:6px;justify-content:space-evenly}
+.clubTrend div {height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:5px;flex:1;font-size:12px}
+.clubTrend i {width:80%;max-width:48px;background:var(--border-2);border-radius:5px 5px 1px 1px}
+.clubTrend div:last-child i {background:var(--accent)}
+@media(max-width:760px){.clubProgress{grid-template-columns:1fr;gap:10px}.clubTrend{height:110px}}
+
+.storyTimeline {display:inline-block;margin:10px 0 0 12px;color:#fff;font:700 13px Inter,sans-serif;text-underline-offset:4px}
+.storyTimeline:hover {color:#bde1ff}
+@media(max-width:540px){.storyTimeline{display:block;margin-left:0}}
+
+/* Stack headlines in the same grid cell to reserve the tallest story's space. */
+#homeStories {position:relative;display:grid;isolation:isolate}
+#homeStories:not(:empty) {margin-bottom:18px}
+#homeStories .polarStory {grid-area:1/1;margin:0;visibility:hidden;opacity:0;align-items:center;
+  background:linear-gradient(112deg,#091934 16%,var(--storyColor) 74%,var(--storyTrim))}
+#homeStories .polarStory::before {background:linear-gradient(90deg,#091934bf 20%,#09193480 58%,transparent 80%),linear-gradient(116deg,transparent 58%,#b5e7ff40 58% 59%,transparent 59% 61%,#96eaff24 61% 77%,transparent 77% 79%,#83dbff4a 79% 81%,transparent 81%)}
+#homeStories .showStory {visibility:visible;opacity:1}
+#homeStories .polarArt {padding:18px 0 56px}
+.storyNav {position:absolute;bottom:14px;right:20px;display:flex;align-items:center;background:#061328df;color:white;border:1px solid #ffffff44;border-radius:22px}
+.storyNav output {font:700 12px Inter,sans-serif;min-width:42px;text-align:center}
+.storyNav button {background:none;border:0;color:white;cursor:pointer;width:38px;height:36px;font:700 24px/1 sans-serif;border-radius:20px}
+.storyNav button:last-child {font-size:13px;border-left:1px solid #ffffff38;border-radius:0 20px 20px 0}
+.storyNav button:hover {background:#ffffff26}
+.storyCopy .storyReplay {background:transparent;color:white}
+@media(prefers-reduced-motion:no-preference){
+ #homeStories .showStory .storyCopy {animation:headlineIn .37s ease-out}
+ #homeStories .showStory .polarArt {animation:headlineIn .48s ease-out}
+ @keyframes headlineIn{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+}
+@media(max-width:600px){
+ #homeStories .storyCopy {padding-bottom:66px}
+ #homeStories .polarArt {padding:0;top:50px}
+ #homeStories .storyCopy h2 {min-height:80px;font-size:clamp(25px,7vw,32px)}
+ .storyNav {right:14px;bottom:12px}
+ .storyCopy .storyReplay {padding-inline:8px}
+}

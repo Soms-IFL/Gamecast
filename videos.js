@@ -92,13 +92,19 @@ module.exports = function createVideos(dir, opts) {
     };
     const inm = req.headers['if-none-match'];
     if (inm && inm.split(',').some(x => x.trim() === v.etag)) { res.writeHead(304, head); res.end(); return true; }
-    let start = 0, end = v.bytes - 1, code = 200;
+    return streamVideo(req, res, file, v.bytes, head);
+  }
+
+  // Saved game replays and static films both support seeking.
+  function streamVideo(req, res, file, bytes, head) {
+    head['Accept-Ranges'] = 'bytes';
+    let start = 0, end = bytes - 1, code = 200;
     const rg = req.headers.range && /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range).trim());
     if (rg && (rg[1] !== '' || rg[2] !== '')) {
-      if (rg[1] === '') { start = Math.max(0, v.bytes - +rg[2]); } // the last N bytes
+      if (rg[1] === '') { start = Math.max(0, bytes - +rg[2]); } // the last N bytes
       else { start = +rg[1]; if (rg[2] !== '') end = Math.min(end, +rg[2]); }
-      if (start > end || start >= v.bytes) { res.writeHead(416, Object.assign({ 'Content-Range': 'bytes */' + v.bytes }, head)); res.end(); return true; }
-      code = 206; head['Content-Range'] = 'bytes ' + start + '-' + end + '/' + v.bytes;
+      if (start > end || start >= bytes) { res.writeHead(416, Object.assign({ 'Content-Range': 'bytes */' + bytes }, head)); res.end(); return true; }
+      code = 206; head['Content-Range'] = 'bytes ' + start + '-' + end + '/' + bytes;
     }
     head['Content-Length'] = end - start + 1;
     res.writeHead(code, head);
@@ -110,5 +116,5 @@ module.exports = function createVideos(dir, opts) {
     return true;
   }
 
-  return { info, list, remove, receive, serve, MAX };
+  return { info, list, remove, receive, serve, streamVideo, MAX };
 };

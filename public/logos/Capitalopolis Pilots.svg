@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="Capitalopolis Pilots">
+  <title>Capitalopolis Pilots</title>
+  <g stroke-linejoin="round" fill="#102c60">
+    <path stroke="#fff" stroke-width="6" d="m4 61 66-6 18-33 12-13 12 13 18 33 66 6-12 28-14 3-7 21-33 13-8 15 13 15-2 17-33-7-33 7-2-17 13-15-8-15-33-13-7-21-14-3Z"/>
+    <path fill="#52d8ff" d="m15 69 67-4-7 23-53-5Zm170 0-67-4 7 23 53-5ZM38 94l42 6 3 21-40-16Zm124 0-42 6-3 21 40-16Z"/>
+    <path fill="#fff" d="M100 22Q112 34 112 71l48 31v10l-50-14-4 43 20 18-26-5-26 5 20-18-4-43-50 14v-10l48-31q0-37 12-49Z" stroke="#102c60" stroke-width="5"/>
+    <path fill="#a2c6e7" d="m100 27 9 45 47 34-48-13-5 49 15 13-18-5Z"/>
+    <path fill="#102c60" d="M93 57q7-8 14 0l-1 10-6-4-6 4Z"/>
+  </g>
+</svg>

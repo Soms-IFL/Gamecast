@@ -5,7 +5,9 @@
   "main": "server.js",
   "private": true,
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "preview": "node server.js --preview",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Bordenville Sailors">
+<title>Bordenville Sailors</title>
+<path fill="#102c50" stroke="white" stroke-width="2" d="M6 48 23 43Q38 28 40 12L49 16V4L88 12 60 22V25Q73 35 81 49L96 45 82 72 91 69Q78 88 53 96L14 76 4 63 18 64Z"/>
+<path fill="#ffbf52" d="M53 9 75 13 53 17Z"/>
+<path fill="white" d="M45 19Q41 38 16 53L46 58Q52 39 45 19ZM56 28Q63 43 53 57L77 50Q70 37 56 28Z"/>
+<path fill="#8adfe8" d="m46 34-3 20-16-2Q42 47 46 34M63 40 72 48 60 52Z"/>
+<path fill="#38dbd8" d="M14 57 49 63 88 51 74 71 60 76 72 61 51 68 51 78 44 67 22 64Z"/>
+<path fill="white" d="M10 67C33 62 45 91 83 75 49 101 32 71 10 67Z"/>
+<path fill="#38dbd8" d="M25 77Q47 89 65 87L53 92Z"/>
+</svg>

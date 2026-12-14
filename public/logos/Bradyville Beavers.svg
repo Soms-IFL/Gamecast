@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Bradyville Beavers">
+  <title>Bradyville Beavers — Beaver profile</title>
+  <path fill="#6b3f1d" stroke="#f3f6ff" stroke-width="8" stroke-linejoin="round" d="M7 56L20 39L14 37L31 26Q33 9 48 17L61 14L83 28L79 37L94 50L90 66L79 68L76 82L58 80L40 89L17 79L21 70L8 73L17 56Z"/>
+  <path fill="#6b3f1d" stroke="#101929" stroke-width="4" stroke-linejoin="round" d="M7 56L20 39L14 37L31 26Q33 9 48 17L61 14L83 28L79 37L94 50L90 66L79 68L76 82L58 80L40 89L17 79L21 70L8 73L17 56Z"/>
+  <path fill="#f28c28" d="M15 51L35 33Q31 18 44 21L50 25L60 19L77 29L67 31L82 45L63 48L42 61L26 73L32 55L18 64L32 44Z"/>
+  <path fill="#ffc067" d="M36 29Q37 19 46 25L51 30L61 23L73 29L64 32L49 29L40 26ZM23 48L37 35L46 37L30 42Z"/>
+  <path fill="#101929" d="M37 34Q35 24 42 28L47 35ZM46 32L70 37L64 46L55 44Z"/>
+  <path fill="#f8faff" d="M55 38L66 39L61 43Z"/>
+  <path fill="#a76129" d="M19 74L33 59L26 73L56 52L46 66L28 79Z"/>
+  <path fill="#f28c28" d="M26 78L47 65L52 76L39 84Z"/>
+  <path fill="#ffbd65" d="M48 61Q60 44 79 45L89 53L85 61L73 65Z"/>
+  <path fill="#101929" d="M74 47L91 50L87 58L80 60L74 57ZM44 61L62 60L72 63L86 60L85 64L76 66L74 80L57 77L53 68Z"/>
+  <path fill="#97a6b0" d="M78 49L87 51L82 53Z"/>
+  <path fill="#f8faff" d="M56 64L65 65L63 76L57 74ZM68 66L76 65L73 77L66 76Z"/>
+  <path fill="#cbdae2" d="M56 64L65 65L64 69L56 67ZM68 66L76 65L75 68L67 69Z"/>
+  <circle cx="65" cy="53" r="1.35" fill="#6b3f1d"/>
+  <circle cx="70" cy="56" r="1.25" fill="#6b3f1d"/>
+</svg>

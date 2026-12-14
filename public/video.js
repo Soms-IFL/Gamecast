@@ -217,12 +217,13 @@ function playerOfGame(g) {
 // ---------------------------------------------------------------- the broadcast
 // Design space is 1920x1080: scoreboard on top, the field (full width, 1200:533.3), the play-by-play strip below.
 const DW = 1920, DH = 1080, SB_H = 128, FIELD_TOP = SB_H, FS = DW / FIELD_W, FIELD_PX = FIELD_H * FS, STRIP_TOP = FIELD_TOP + FIELD_PX;
-const INTRO_MS = 3600, OUTRO_MS = 4400, FINAL_CARD_MS = 6000;
+const INTRO_MS = 3600, FINAL_CARD_MS = 6000;
+const outroMs = stage => stage === 'bowl' ? 8000 : 4600;
 
 class Show {
   constructor(o, logos, share) { // share: another Show of the same game, to reuse its simulation
     this.o = o; this.logos = logos;
-    const gopts = { playoff: !!o.playoff, rosters: o.rosters, out: o.out || [], venue: o.venue || undefined };
+    const gopts = { simVersion:o.simVersion, playoff: !!o.playoff, rosters: o.rosters, out: o.out || [], venue: o.venue || undefined };
     this.full = share ? share.full : IFL.simulateGame(o.home, o.away, o.seed, gopts);
     this.stage = share ? share.stage : (o.stage || IFL.stageOf({ gid: o.gid, playoff: o.playoff }));
     this.tl = share ? share.tl : IFL.timeline(this.full.events, this.stage);
@@ -235,7 +236,7 @@ class Show {
     this.reset();
   }
   reset() {
-    this.game = new IFL.Game(this.o.home, this.o.away, Object.assign({ seed: this.o.seed }, { playoff: !!this.o.playoff, rosters: this.o.rosters, out: this.o.out || [], venue: this.o.venue || undefined }));
+    this.game = new IFL.Game(this.o.home, this.o.away, Object.assign({ seed: this.o.seed }, { simVersion:this.o.simVersion, playoff: !!this.o.playoff, rosters: this.o.rosters, out: this.o.out || [], venue: this.o.venue || undefined }));
     this.H = this.game.teams[0]; this.A = this.game.teams[1]; this.teams = [this.H, this.A];
     this.idx = 0; this.began = -1; this.snap = this.game.snapshot(); this.started = false;
     this.trail = []; this.lastPoss = null; this.lines = null; this.ps = null; this.names = null; this.airIdx = -1;
@@ -441,17 +442,36 @@ class Painter {
     if (home) {
       c.beginPath(); c.arc(X(50), Y(26.65), 74, 0, Math.PI * 2); c.fillStyle = 'rgba(255,255,255,.9)'; c.fill(); c.lineWidth = 5; c.strokeStyle = H.colors[0]; c.stroke();
       const [iw, ih] = dims(home), kk = Math.min(116 / iw, 116 / ih); c.drawImage(home, X(50) - iw * kk / 2, Y(26.65) - ih * kk / 2, iw * kk, ih * kk);
-    } else {
-      c.save(); c.translate(X(50) - 34, Y(26.65) - 40); c.scale(2, 2); c.globalAlpha = 0.88;
-      c.fillStyle = '#fff'; c.fill(new Path2D('M17 1 L32 6 V19 C32 29 25 35 17 39 C9 35 2 29 2 19 V6 Z'));
-      c.fillStyle = H.colors[0]; c.fill(new Path2D('M17 4 L29 8 V19 C29 27.5 23.5 32.5 17 35.8 C10.5 32.5 5 27.5 5 19 V8 Z'));
-      c.fillStyle = H.colors[1]; c.fill(new Path2D('M17 4 L29 8 V15 H5 V8 Z'));
-      c.fillStyle = ink(H.colors[0]); setFont(c, '', 800, 11.5, BARLOW); c.textAlign = 'center'; c.textBaseline = 'alphabetic'; c.fillText('IFL', 17, 27.5); c.restore();
+    } else if (this.logos.league) {
+      c.drawImage(this.logos.league, X(50) - 50, Y(26.65) - 54, 100, 108);
     }
     this.fieldLayer = cv;
   }
 
   signature() { return this.rec ? this.rec.sig() : null; } // equal for two frames drawn identically
+  // Each encoder lane seeks its own copy so parallel segments never race.
+  async trophyFrame(t) {
+    const last=this.show.tl.at(-1), ms=t-last.start-last.pre-last.act;
+    if (this.show.stage!=='bowl' || this.skipFilm || ms<0 || ms>=outroMs('bowl')) return;
+    if (!this.ceremony) {
+      this.ceremony=document.createElement('video');
+      this.ceremony.muted=true;
+      this.ceremony.src=Presentation.source;
+    }
+    const v=this.ceremony;
+    await new Promise(resolve=>{
+      const finish=()=>{
+        clearTimeout(timeout);
+        v.onseeked=v.onerror=v.onloadedmetadata=null;
+        if(v.error || v.readyState<2){ this.skipFilm=true; this.ceremony=null; }
+        resolve();
+      };
+      const timeout=setTimeout(finish,2000);
+      v.onerror=v.onseeked=finish;
+      const seek=()=>{ v.currentTime=Math.min(ms/1000,v.duration-1/30); };
+      if (v.readyState) seek(); else v.onloadedmetadata=seek;
+    });
+  }
   // ---- one frame at game time t (ms; negative = intro)
   frame(t) {
     const c = this.c, show = this.show, S = this.S;
@@ -465,7 +485,7 @@ class Painter {
     this.drawStrip(c);
     if (show.overlay === 'half') this.drawCard(c, 'half', 1);
     if (show.finalAt != null) {
-      const k = t - show.finalAt;
+      const k = t - show.finalAt, OUTRO_MS=outroMs(show.stage);
       if (k < OUTRO_MS) this.drawSplash(c, 'outro', k / OUTRO_MS); else this.drawCard(c, 'final', clamp01((k - OUTRO_MS) / 300));
     }
   }
@@ -622,57 +642,16 @@ class Painter {
     const lines = wrap(c, last.text, DW - 30 - x, 2);
     lines.forEach((l, i) => c.fillText(l, x, cy + (i - (lines.length - 1) / 2) * 34));
   }
-  // diagonal team-versus-team splash for the intro, and the winner splash at the final whistle
   drawSplash(c, kind, p) {
-    const show = this.show, A = show.A, H = show.H, o = show.o;
-    const intro = kind === 'intro', bowl = show.stage === 'bowl', tie = show.winnerIdx === -1;
-    const W = DW, Hh = DH;
-    let a1, b1;
-    if (intro) { const slide = p < 0.16 ? 1 - easeOut(p / 0.16) : p > 0.84 ? easeOut((p - 0.84) / 0.16) : 0; a1 = slide; b1 = slide; }
-    else { const slide = p < 0.16 ? 1 - easeOut(p / 0.16) : p > 0.9 ? easeOut((p - 0.9) / 0.1) : 0; a1 = slide; b1 = slide; }
-    const split = intro ? [0.64, 0.40] : [0.72, 0.48];
-    const left = intro ? A : (show.winnerIdx === 1 ? A : H), right = intro ? H : (show.winnerIdx === 1 ? H : A);
-    c.fillStyle = '#08080a'; c.fillRect(0, 0, W, Hh);
-    const panel = (team, isLeft, off, dim) => {
-      c.save(); c.translate(isLeft ? -off * W * 1.05 : off * W * 1.05, isLeft ? -off * Hh * 0.35 : off * Hh * 0.35);
-      c.beginPath();
-      if (isLeft) { c.moveTo(-4, -4); c.lineTo(W * split[0], -4); c.lineTo(W * split[1], Hh + 4); c.lineTo(-4, Hh + 4); } else { c.moveTo(W * split[0], -4); c.lineTo(W + 4, -4); c.lineTo(W + 4, Hh + 4); c.lineTo(W * split[1], Hh + 4); }
-      c.closePath(); c.fillStyle = team.colors[0]; c.fill(); c.save(); c.clip();
-      c.globalAlpha = 0.06; c.fillStyle = '#fff'; for (let x = -Hh; x < W + Hh; x += 26) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x + 4, 0); c.lineTo(x + 4 - Hh * 0.47, Hh); c.lineTo(x - Hh * 0.47, Hh); c.closePath(); c.fill(); } c.globalAlpha = 1;
-      if (dim) { c.fillStyle = 'rgba(30,30,30,.6)'; c.fillRect(0, 0, W, Hh); } c.restore();
-      const big = (!intro && !dim) ? 1.2 : 1, cs = 260 * big, dy = intro ? 0 : 40;
-      const bx = isLeft ? W * 0.04 : W * 0.96 - cs;
-      this.crest(c, team, bx, Hh / 2 - cs / 2 - dy, cs);
-      const nx = isLeft ? bx + cs + 36 : bx - 36, maxW = isLeft ? W * (intro ? 0.47 : 0.62) - nx : nx - W * (intro ? 0.585 : 0.62);
-      c.textAlign = isLeft ? 'left' : 'right'; c.textBaseline = 'alphabetic'; c.fillStyle = ink(team.colors[0]);
-      c.globalAlpha = 0.85; setFont(c, '', 800, 34, INTER); spacing(c, 1); c.fillText(team.city.toUpperCase(), nx, Hh / 2 - 60 - dy); spacing(c, 0); c.globalAlpha = 1;
-      let fs = 130 * (dim ? 0.7 : 1); setFont(c, 'italic', 800, fs, BARLOW); const nw = c.measureText(team.name.toUpperCase()).width; if (nw > maxW) { fs *= maxW / nw; setFont(c, 'italic', 800, fs, BARLOW); }
-      c.fillText(team.name.toUpperCase(), nx, Hh / 2 + 50 - dy);
-      c.restore();
-    };
-    panel(left, true, a1, !intro && !tie && false);
-    panel(right, false, b1, !intro && !tie);
-    // seam, VS / score and caption
-    if (intro) {
-      const sp = clamp01((p - 0.12) / 0.12), op = p > 0.82 ? 1 - clamp01((p - 0.82) / 0.1) : 1;
-      c.save(); c.globalAlpha = op; c.strokeStyle = '#fff'; c.lineWidth = 6; c.shadowColor = 'rgba(255,255,255,.8)'; c.shadowBlur = 12; c.beginPath(); c.moveTo(W * split[0], 0); c.lineTo(W * split[0] + (W * split[1] - W * split[0]) * sp, Hh * sp); c.stroke(); c.restore();
-      const vp = p < 0.16 ? 0 : p < 0.28 ? easeOut((p - 0.16) / 0.12) : p > 0.82 ? 1 - clamp01((p - 0.82) / 0.1) : 1;
-      if (vp > 0) { c.save(); c.translate(W * 0.52, Hh / 2); c.scale(vp, vp); c.beginPath(); c.arc(0, 0, 90, 0, Math.PI * 2); c.fillStyle = bowl ? '#7a5a14' : '#121213'; c.fill(); c.lineWidth = 6; c.strokeStyle = '#fff'; c.stroke(); c.fillStyle = bowl ? '#f3d27a' : '#fff'; setFont(c, 'italic', 800, 84, BARLOW); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('VS', 0, 4); c.restore(); }
-    } else {
-      const vp = p < 0.18 ? 0 : p < 0.3 ? easeOut((p - 0.18) / 0.12) : p > 0.9 ? 1 - clamp01((p - 0.9) / 0.1) : 1;
-      if (vp > 0) {
-        const sc = show.game.score, hi = Math.max(sc[0], sc[1]), lo = Math.min(sc[0], sc[1]);
-        c.save(); c.translate(W * 0.5, 230); c.scale(vp, vp); rr(c, -150, -70, 300, 140, 3); c.fillStyle = bowl ? '#3d2c08' : '#121213'; c.fill(); c.lineWidth = 5; c.strokeStyle = bowl ? '#f3d27a' : '#fff'; c.stroke();
-        c.fillStyle = bowl ? '#f3d27a' : '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; setFont(c, '', 800, 96, BARLOW); c.fillText(`${hi}–${lo}`, 0, -8); setFont(c, '', 900, 20, INTER); spacing(c, 1); c.fillText(show.game.qtr >= 5 ? 'FINAL / OT' : 'FINAL', 0, 48); spacing(c, 0); c.restore();
-      }
-    }
-    // caption pill
-    let lab;
-    if (intro) lab = bowl ? 'The IFL Bowl' : show.stage === 'semi' ? 'IFL Playoffs · Semifinal' : (o.caption || '');
-    else lab = tie ? 'Final · Tie game' : bowl ? `${o.seasonLabel || ''} IFL Bowl Champions`.trim() : show.stage === 'semi' ? 'Advances to the IFL Bowl' : (o.caption || 'Final');
-    const word = !intro ? (tie ? 'FINAL' : bowl ? 'CHAMPIONS' : 'WIN') : null;
-    if (word) { const wp = clamp01((p - 0.18) / 0.14) * (p > 0.9 ? 1 - clamp01((p - 0.9) / 0.1) : 1); c.save(); c.globalAlpha = wp; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; const g = c.createLinearGradient(0, Hh / 2 + 70, 0, Hh / 2 + 190); g.addColorStop(0, '#fff6d5'); g.addColorStop(0.45, '#f3d27a'); g.addColorStop(1, '#c99a2e'); c.fillStyle = g; setFont(c, 'italic', 800, 150, BARLOW); spacing(c, 2); c.shadowColor = 'rgba(0,0,0,.5)'; c.shadowBlur = 12; c.shadowOffsetY = 4; c.fillText(word, W * 0.04 + 260 * 1.2 + 36, Hh / 2 + 190 - 40); c.restore(); }
-    if (lab) { const lp = intro ? (p < 0.2 ? 0 : p < 0.3 ? clamp01((p - 0.2) / 0.1) : p > 0.82 ? 1 - clamp01((p - 0.82) / 0.1) : 1) : clamp01((p - 0.2) / 0.12) * (p > 0.9 ? 1 - clamp01((p - 0.9) / 0.1) : 1); c.save(); c.globalAlpha = lp; setFont(c, '', 900, 30, INTER); spacing(c, 1.5); const w = c.measureText(lab.toUpperCase()).width + 70; rr(c, W / 2 - w / 2, Hh - 150, w, 62, 3); c.fillStyle = bowl ? '#3d2c08' : '#121213'; c.fill(); c.fillStyle = bowl ? '#f3d27a' : '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(lab.toUpperCase(), W / 2, Hh - 119); spacing(c, 0); c.restore(); }
+    const {game,stage,o}=this.show;
+    c.save();
+    c.fillStyle='#061123';c.fillRect(0,0,DW,DH);
+    const scale=DW/Presentation.width;
+    c.translate(0,(DH-Presentation.height*scale)/2);
+    c.scale(scale,scale);
+    Presentation.paint(c,{teams:game.teams,score:kind==='intro'?null:game.score,stage,
+      gid:o.gid,caption:o.caption,season:o.seasonLabel,ot:game.qtr>=5,venue:o.venue?.name},p,this.logos,this.ceremony);
+    c.restore();
   }
   // halftime and final summary card, centred on the field
   drawCard(c, kind, a) {
@@ -705,7 +684,17 @@ class Painter {
 // ---------------------------------------------------------------- loading
 function nextTick() { return new Promise(res => { const ch = new MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); res(); }; ch.port2.postMessage(0); }); } // not slowed down in background tabs
 async function loadFonts() { try { await Promise.all(FONTS_NEEDED.map(f => Promise.race([document.fonts.load(f), new Promise(r => setTimeout(r, 4000))]))); } catch (e) {} }
-async function loadLogos(urls, teams) {
+async function loadLogos(urls, teams, conferenceLogo) {
+  if (!urls?.[teams[0].id]) {
+    urls = { ...urls, league: 'IFL.svg' };
+    teams = [...teams, {id:'league'}];
+  }
+  if (conferenceLogo) {
+    urls = { ...urls, conference: conferenceLogo };
+    teams = [...teams, {id:'conference'}];
+  }
+  urls={...urls,trophy:Presentation.trophy};
+  teams=[...teams,{id:'trophy'}];
   const out = {};
   await Promise.all(teams.map(async t => {
     const u = urls && urls[t.id]; if (!u) return;
@@ -714,11 +703,11 @@ async function loadLogos(urls, teams) {
   }));
   return out;
 }
-const dur = show => (INTRO_MS + show.total + OUTRO_MS + FINAL_CARD_MS) / 1000;
+const dur = show => (INTRO_MS + show.total + outroMs(show.stage) + FINAL_CARD_MS) / 1000;
 function estimate(o, preset) { // rough numbers for the dialog before anything is rendered
-  const sg = IFL.simulateGame(o.home, o.away, o.seed, { playoff: !!o.playoff, rosters: o.rosters, out: o.out || [], venue: o.venue || undefined });
+  const sg = IFL.simulateGame(o.home, o.away, o.seed, { simVersion:o.simVersion, playoff: !!o.playoff, rosters: o.rosters, out: o.out || [], venue: o.venue || undefined });
   const stage = o.stage || IFL.stageOf({ gid: o.gid, playoff: o.playoff }), tl = IFL.timeline(sg.events, stage), last = tl[tl.length - 1];
-  const seconds = (INTRO_MS + last.start + last.dur + OUTRO_MS + FINAL_CARD_MS) / 1000;
+  const seconds = (INTRO_MS + last.start + last.dur + outroMs(stage) + FINAL_CARD_MS) / 1000;
   return { seconds, frames: Math.round(seconds * preset.fps), bytes: seconds * preset.mbps * 1e6 / 8 * 0.8 };
 }
 
@@ -745,7 +734,7 @@ async function exportVideo(o) {
   if (!codec) throw new Error('This computer cannot encode ' + p.label + '. Pick a lower quality.');
   await loadFonts();
   const home = IFL.getTeam(o.home), away = IFL.getTeam(o.away);
-  const logos = await loadLogos(o.logos, [home, away]);
+  const logos = await loadLogos(o.logos, [home, away], o.conferenceLogo);
   const opts = Object.assign({}, o, { rosters: o.rosters || IFL.DEFAULT_ROSTERS });
   const base = new Show(opts, logos); // the simulation and timeline, shared by every lane
   const seconds = Math.min(o.maxSeconds || 1e9, dur(base)), frames = Math.max(1, Math.round(seconds * p.fps)), startT = -INTRO_MS, step = 1000 / p.fps;
@@ -798,7 +787,9 @@ async function exportVideo(o) {
           for (let k = k0; k < k1; k++) {
             if (aborted()) throw new DOMException('Cancelled', 'AbortError');
             if (failure) throw failure;
-            painter.frame(startT + k * step);
+            const timestamp=startT+k*step;
+            if (show.stage==='bowl' && timestamp>=show.tl.at(-1).start) await painter.trophyFrame(timestamp);
+            painter.frame(timestamp);
             const sig = cfr ? null : painter.signature(), key = k % gop === 0;
             if (cfr || key || k === frames - 1 || sig !== last || held >= refine) { // every frame that differs from the one before, plus a keyframe every 2 s and the last frame
               const frame = new VideoFrame(canvas, { timestamp: Math.round(k * 1e6 / p.fps), duration: Math.round(1e6 / p.fps) });
@@ -845,11 +836,12 @@ async function exportVideo(o) {
 async function renderFrame(o, ms, preset) {
   await loadFonts();
   const home = IFL.getTeam(o.home), away = IFL.getTeam(o.away), p = preset || PRESETS[1];
-  const show = new Show(Object.assign({}, o, { rosters: o.rosters || IFL.DEFAULT_ROSTERS }), await loadLogos(o.logos, [home, away]));
+  const show = new Show(Object.assign({}, o, { rosters: o.rosters || IFL.DEFAULT_ROSTERS }), await loadLogos(o.logos, [home, away], o.conferenceLogo));
   const canvas = document.createElement('canvas'); canvas.width = p.width; canvas.height = p.height;
   const painter = new Painter(canvas, show, p.width, p.height);
   for (let t = 0; t < ms - 200; t += 100) show.advance(t); // run the show's clock up to this moment, as the real export does
   for (let t = Math.max(0, ms - 200); t < ms; t += 33) painter.frame(t);
+  await painter.trophyFrame(ms);
   painter.frame(ms);
   return canvas;
 }

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="New Shelby Reapers">
+  <title>New Shelby Reapers — Varsity NS</title>
+  <path fill="#302052" stroke="#f3f6ff" stroke-width="8" stroke-linejoin="round" d="M7 9H31L37 19V9H64V22H81L93 34V51H89L93 55V79L81 91H50L39 80V71H7V54H11V26H7Z"/>
+  <path fill="#302052" stroke="#101929" stroke-width="4" stroke-linejoin="round" d="M7 9H31L37 19V9H64V22H81L93 34V51H89L93 55V79L81 91H50L39 80V71H7V54H11V26H7Z"/>
+  <path fill="#624198" d="M9 11H30L40 28V11H61L58 14H43V37L29 14H12ZM10 69L15 65H32L34 69ZM42 79L51 85H79L91 75L79 89H50Z"/>
+  <path fill="#90e86d" d="M45 36L54 27H79L88 36V46H76V38H63V46H45Z"/>
+  <path fill="#d3ffac" d="M54 27H79L83 31H57Z"/>
+  <path fill="#f8faff" stroke="#302052" stroke-width="5" paint-order="stroke" d="M12 14H27L44 43V23H40V14H59V23H54V66H43L26 36V57H30V66H12V57H16V23H12Z"/>
+  <path fill="#c4c6df" d="M12 66L16 63H26L30 66ZM23 24L45 62H54V66H43L26 36V57L23 60Z"/>
+  <path fill="#90e86d" stroke="#302052" stroke-width="5" paint-order="stroke" d="M44 44H78L88 54V76L78 86H54L44 76V69H56V75H76V55H52L44 48Z"/>
+  <path fill="#d3ffac" d="M44 44H78L82 48H49Z"/>
+  <path fill="#55b951" d="M47 50H79L76 55H52ZM44 76L56 82H76L88 71V76L78 86H54Z"/>
+  <path fill="#90e86d" d="M56.5 38H63V44H56.5Z"/>
+</svg>

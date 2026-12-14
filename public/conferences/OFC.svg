@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="Original Football Conference">
+  <title>Original Football Conference</title>
+  <path fill="#1651b5" fill-rule="evenodd" stroke="#f6f9ff" stroke-width="15" stroke-linejoin="round" d="M54 15H146L179 48V152L146 185H54L21 152V48ZM81 67L71 77V128L81 138H119L129 128V77L119 67Z"/>
+  <path fill="#1651b5" fill-rule="evenodd" stroke="#09162e" stroke-width="8" stroke-linejoin="round" d="M54 15H146L179 48V152L146 185H54L21 152V48ZM81 67L71 77V128L81 138H119L129 128V77L119 67Z"/>
+  <path fill="#0b347e" d="M25 51L66 82V131L79 143H121L134 131V82L175 51V150L144 181H56L25 150Z"/>
+  <path fill="#1f63cc" d="M25 50L56 19H144L175 50L134 82V75L121 62H79L66 75V82Z"/>
+  <path fill="#8fc6ff" d="M25 50L56 19H144L175 50L140 26H60ZM25 50L33 60V146L25 150Z"/>
+  <path fill="#c4d6ed" d="M25 150L57 181H143L175 150L139 172H61ZM175 50L167 60V146L175 150Z"/>
+  <path fill="#5c99eb" d="M33 146L63 134L78 148L60 165ZM167 146L137 134L122 148L140 165Z"/>
+  <path fill="#1750ae" d="M60 165L78 148H122L140 165Z"/>
+  <path fill="#ffffff" d="M61 172H139L135 175H65Z"/>
+  <path fill="#f6f9ff" d="M58 71L75 54H125L142 71V133L125 150H75L58 133ZM64 74V130L78 144H122L136 130V74L122 60H78Z"/>
+  <polygon fill="white" points="70.00,28.20 73.05,35.80 81.22,36.35 74.94,41.60 76.94,49.55 70.00,45.19 63.06,49.55 65.06,41.60 58.78,36.35 66.95,35.80"/>
+  <polygon fill="white" points="100.00,28.20 103.05,35.80 111.22,36.35 104.94,41.60 106.94,49.55 100.00,45.19 93.06,49.55 95.06,41.60 88.78,36.35 96.95,35.80"/>
+  <polygon fill="white" points="130.00,28.20 133.05,35.80 141.22,36.35 134.94,41.60 136.94,49.55 130.00,45.19 123.06,49.55 125.06,41.60 118.78,36.35 126.95,35.80"/>
+</svg>

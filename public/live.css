@@ -1,0 +1,187 @@
+/* Game center */
+.wrap:has(#v-game.on) {max-width:1440px;padding:0 clamp(12px,2.4vw,36px) 48px}
+body:has(#v-game.on) :is(.nav,.ticker) .in {max-width:1440px;padding-inline:clamp(12px,2.4vw,36px)}
+.liveTop,.liveTop button,.driveTitle,.driveFacts,.controls>button {display:flex;align-items:center;gap:8px}
+.liveTop {min-height:64px;padding:10px 0;justify-content:space-between}
+.liveTop .bcast {margin:0;padding:0;flex:1;font-size:13px;color:var(--text-2)}
+.liveTop .lbl2 {font-weight:650}
+.liveTop .pill {letter-spacing:.08em;text-transform:uppercase;font-size:10px;padding:6px 10px}
+.liveTop .pill.replay {background:var(--surface-3);color:var(--link)}
+.liveTop .btn {font-size:12px;padding:8px 12px;white-space:nowrap}
+#newMatch {background:var(--surface);color:var(--text)}
+#newMatch:hover {border-color:var(--link)}
+#exh {width:min(92vw,420px);color:var(--text);background:var(--surface);border:1px solid var(--border-2);border-radius:16px;padding:26px;box-shadow:0 20px 70px #0005}
+#exh::backdrop {background:#020a17b8;backdrop-filter:blur(6px)}
+#exh form {float:right}
+#exh .iconbtn {color:var(--muted);background:var(--surface-2)}
+#exh h2 {margin:0;font:800 30px 'Barlow Condensed',sans-serif;text-transform:uppercase}
+#exh p {font-size:13px;margin:6px 0 24px}
+#exh label {display:grid;gap:5px;font-weight:700;font-size:13px;margin:14px 0}
+#exh :is(input,select,.btn) {width:100%;min-height:42px}
+#exh .btn {margin-top:9px}
+#v-game .gcgrid {grid-template-columns:minmax(0,1fr) clamp(344px,29vw,402px);gap:20px}
+.gcmain {position:sticky;top:78px}
+.fieldcard.gamehd {
+  --surface:#0c1729;--surface-2:#101f35;--surface-3:#2b3c58;--text:#fff;--text-2:#dcecff;--muted:#a9bbd4;
+  --accent:#63c6ff;--link:#81d2ff;--border:#243551;--border-2:#3d516c;
+  background:var(--surface);color:white;border-radius:15px;box-shadow:0 12px 30px #030b1822;
+  border:1px solid var(--border);margin:0;
+}
+.gcmain :is(.venueline,.inactive) {border:none;text-align:left;background:transparent;padding:10px 2px 0}
+#board {scroll-margin-top:82px}
+#v-game .board {grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);grid-template-rows:auto;background:#091322;border-bottom:1px solid #ffffff1a}
+#v-game .side {align-self:stretch;grid-area:auto;gap:clamp(8px,1vw,16px);padding:16px clamp(12px,1.55vw,24px);isolation:isolate;border:0;
+ background:linear-gradient(105deg,color-mix(in srgb,var(--tc) 65%,#142438),transparent 90%)}
+#v-game .side.home {flex-direction:row-reverse;text-align:right;background:linear-gradient(-105deg,color-mix(in srgb,var(--tc) 65%,#142438),transparent 90%)}
+#v-game .side::before {content:"";position:absolute;inset:0;z-index:-1;
+ background:repeating-linear-gradient(117deg,#fff1 0 1px,transparent 1px 10px);mask-image:linear-gradient(90deg,black,transparent 67%);opacity:.55}
+#v-game .home::before {transform:scaleX(-1)}
+#v-game .side .crest {width:clamp(42px,5.2vw,78px)!important;height:clamp(42px,5.2vw,78px)!important;filter:drop-shadow(0 3px 4px #0006)}
+#v-game .side .nm {text-shadow:0 1px 6px #0007}
+#v-game .side .city {color:#dae9fc;font-size:11px;text-transform:uppercase;letter-spacing:.075em}
+#v-game .mascot {font:800 clamp(23px,2.3vw,34px)/1.08 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.005em}
+.shortName {display:none}
+#v-game .tos {margin-top:8px}
+#v-game .tos i {width:17px;height:3px;background:#ffffff30}
+#v-game .tos i.on {background:color-mix(in srgb,var(--trim) 50%,white);box-shadow:0 0 0 1px #ffffff38}
+#v-game .poss {position:absolute;right:9px;bottom:9px;transform:rotate(-30deg);background:linear-gradient(90deg,#804022 15%,white 15% 23%,#b86b41 23% 77%,white 77% 85%,#804022 85%);border:1px solid #fffc}
+#v-game .home .poss {left:9px;right:auto}
+#v-game .side .score {font-size:clamp(48px,5vw,76px);margin:0 0 0 auto;line-height:.98}
+#v-game .side.home .score {margin:0 auto 0 0}
+#v-game .won .score::before,#v-game .won .score::after {display:none}
+#v-game .mid {grid-area:auto;min-width:132px;padding:10px;background:#ffffff05;border-color:#ffffff16;gap:4px}
+#v-game .mid .q {color:#9bcfff;font-size:10px;letter-spacing:.1em}
+#v-game .mid .clk {font-size:34px}
+#v-game .mid .dd {font-size:11px}
+#v-game .lastplay {align-items:center;min-height:56px;gap:14px;background:#12243c;padding:12px 18px;font-size:13px}
+#v-game .sit {color:#80ceff;padding:0;white-space:normal;flex:none;max-width:38%}
+#v-game .sit:empty {display:none}
+#v-game .scrubber {display:flex;align-items:center;gap:12px;padding:10px 18px 4px;background:transparent;position:relative}
+#v-game .scrubtrack {flex:1}
+#v-game .scrubber:has(.preview) {padding-right:99px}
+#v-game .scrubinfo {font-size:11px;white-space:nowrap;padding:0;font-variant-numeric:tabular-nums}
+#v-game .scrubinfo.preview {position:absolute;bottom:98%;background:#030b1af5;color:white;left:0;right:0;padding:8px 18px;white-space:normal;z-index:5}
+#v-game .controls {padding:6px 16px 14px;gap:6px;background:transparent;border:0;flex-wrap:nowrap}
+.controls>button {justify-content:center;cursor:pointer;color:#dce7f8;border:0;background:transparent;min-height:36px;min-width:34px;font-size:12px;font-weight:700;border-radius:8px}
+.controls>button:hover,.controls .seg button:hover {background:#ffffff18}
+.controls>button:disabled {opacity:.33;cursor:default}
+.controls #btnPlay {background:#79d3ff;color:#081626;border-radius:50%;width:40px;height:40px;flex:none}
+.controls #btnPlay svg {fill:currentColor}
+.controls #speed {margin-left:10px;background:#17263d;border:0;padding:3px}
+.controls #speed button {font-size:12px;padding:4px 10px;min-height:26px;border-radius:5px}
+.controls #speed .on {background:#354966;color:white}
+.controls #eta {flex:1;font-size:11px;color:var(--muted);font-weight:600;padding-left:6px}
+.gameDesk {background:var(--surface);border:1px solid var(--border);border-radius:15px;--run:#1680c3}
+[data-theme=dark] .gameDesk {--run:#64cfff}
+.gameDesk .gctabs {position:sticky;top:66px;background:var(--surface);border-radius:15px 15px 0 0;border-top:none;z-index:6;border-bottom:1px solid var(--border);padding:0 8px;justify-content:space-between}
+.gameDesk .gctabs button {font-size:12px;white-space:nowrap;padding:17px 9px;color:var(--muted);font-weight:700}
+.gameDesk .gctabs button.on {color:var(--link)}
+.gameDesk .card {box-shadow:none;background:none;border:none;border-radius:0;margin:0}
+.gameDesk #gc-cast>*+* {border-top:1px solid var(--border)}
+.gameDesk .hd {border:none;padding:17px 18px 10px;gap:8px;display:flex;align-items:center;flex-wrap:wrap}
+.gameDesk h3,.gameDesk .hd h3,.gameDesk .h3 {font:800 19px/1 'Barlow Condensed',sans-serif;letter-spacing:.025em;margin:0;text-transform:uppercase}
+.gameDesk .h3::before,.gameDesk h3::before {display:none}
+#driveBar {padding:18px}
+.driveTitle {font-size:12px;font-weight:800;min-height:24px}
+.driveTitle h3 {margin-right:auto}
+.driveTitle span:empty {display:none}
+.driveTitle>span:last-child {color:var(--link)}
+.driveFacts {margin:14px 0;justify-content:space-between;font-size:11px;font-weight:650;color:var(--muted)}
+.driveFacts b {color:var(--text);font-size:16px;margin-right:2px;font-variant-numeric:tabular-nums}
+.driveMap {display:block;width:100%;margin-top:10px;color:var(--muted);background:var(--surface-2);border:1px solid var(--border);border-radius:7px}
+.driveMap text {text-anchor:middle;fill:currentColor;font:700 8px Inter,sans-serif}
+.driveMap .waitKick {font-size:11px}
+.gameDesk .lscore {padding:0 12px 12px}
+.gameDesk .lscore :is(td,th) {padding:6px 5px;text-align:center}
+.gameDesk .lscore :is(td,th):first-child {text-align:left}
+.gameDesk .lscore td:last-child {font-weight:900;color:var(--link)}
+.gameDesk .wpnow {width:100%;justify-content:space-between;font-size:12px}
+.gameDesk .wpnow b {font-size:21px}
+.gameDesk .wp {height:auto}
+.gameDesk #box {overflow:auto}
+.gameDesk .scsum .it {padding:12px 15px}
+.gameDesk .ldr {padding-bottom:15px}
+@media(max-width:1120px){
+  #v-game .gcgrid {grid-template-columns:minmax(0,1fr) 324px;gap:14px}
+  .gameDesk .gctabs button {padding-inline:7px}
+  #v-game .mid {min-width:108px}
+  #v-game .side .crest {height:46px!important;width:46px!important}
+  #v-game .side .city {font-size:10px}
+  .controls>button span {display:none}
+}
+@media(max-width:1049px){.gcmain,.gameDesk .gctabs {top:55px}}
+@media(max-width:980px){
+  #v-game .gcgrid {grid-template-columns:minmax(0,1fr)}
+  .gcmain {position:static}
+  .gameDesk .gctabs {justify-content:space-evenly}
+  .gameDesk .gctabs button {padding-inline:12px}
+  .gameDesk #gc-cast {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .gameDesk #gc-cast>*+* {border-left:1px solid var(--border)}
+  .gameDesk .wp {max-height:175px}
+}
+@media(max-width:760px){
+  .liveTop {min-height:52px;gap:6px}
+  .liveTop .bcast {gap:6px;font-size:11px}
+  .liveTop .btn {font-size:11px;padding:7px 8px}
+  .liveTop .bcast:has(#btnBackLive) .lbl2,.liveTop .spacer {display:none}
+  .liveTop .pill {font-size:9px;padding:5px 6px}
+  .gameDesk .gctabs {position:static}
+  #v-game .side .city,#v-game .side .mascot,#v-game .rec {display:none}
+  #v-game .shortName {display:block;font:800 22px 'Barlow Condensed',sans-serif}
+  #v-game .tos {display:flex}
+  #v-game .tos i {width:10px}
+  #v-game .side .score {font-size:40px}
+  #v-game .controls {padding:5px 9px 10px;gap:2px}
+  .controls #speed {margin:0 auto}
+  .controls #speed button {padding:4px 7px}
+  .controls #eta {display:none}
+  #v-game .lastplay {flex-direction:column;align-items:flex-start;gap:4px;padding:10px 13px;font-size:12px}
+  #v-game .sit {max-width:100%;font-size:10px}
+  .gameDesk #gc-cast {display:block}
+  .gameDesk #gc-cast>*+* {border-left:none}
+  #board {scroll-margin-top:114px}
+}
+@media(max-width:525px){
+  #v-game .side {display:grid;grid-template-columns:auto 1fr;gap:0 6px;padding:8px 10px}
+  #v-game .side .crest {grid-column:1;grid-row:1;width:32px!important;height:32px!important}
+  #v-game .side .nm {grid-column:1;grid-row:2;text-align:center}
+  #v-game .side .score {grid-column:2;grid-row:1/3;font-size:36px}
+  #v-game .home .nm,#v-game .home .crest {grid-column:2;justify-self:end}
+  #v-game .home .score {grid-column:1}
+  #v-game .shortName {font-size:15px}
+  #v-game .tos {margin-top:2px;gap:2px}
+  #v-game .mid {min-width:92px;padding:6px 4px}
+  #v-game .mid .clk {font-size:26px}
+  #v-game .mid .q,#v-game .mid .dd {font-size:9px}
+  #v-game .controls>button {min-width:28px;padding:4px}
+  .controls #btnPlay {width:32px;height:32px;min-height:32px}
+  .controls #speed button {font-size:11px;padding:4px 5px}
+  .gameDesk .gctabs button {font-size:11.5px;padding:14px 6px}
+}
+@media(max-width:370px){
+  .controls #speed button {padding:4px 3px}
+  #v-game .controls {padding-inline:4px}
+  .liveTop {flex-wrap:wrap}
+  #v-game .side {padding:8px 5px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .gameDesk>div:not(.gctabs) {animation:deskIn .2s ease-out}
+  @keyframes deskIn {from {opacity:0;transform:translateY(4px)}}
+}
+
+#snapReview {margin-top:14px;border:1px solid var(--border);background:var(--surface);border-radius:13px;font-size:13px}
+#snapReview header,.schemes,.schemes>div,.snapPlayer,.snapDuel {display:flex;align-items:center;gap:10px}
+#snapReview header {font-size:12px;padding:12px 16px;border-bottom:1px solid var(--border);color:var(--text-2)}
+.engineMark {font:italic 800 17px 'Barlow Condensed',sans-serif;letter-spacing:.025em;text-transform:uppercase;color:var(--link)}
+#snapReview time {margin-left:auto;font-size:11px;color:var(--muted)}
+.snapDuel,.schemes {padding:15px 16px;justify-content:space-between}
+#snapReview small,.schemes span:not(.crest) {display:block;color:var(--muted);font-size:11px;margin-top:3px}
+.snapPlayer:last-child,.schemes>div:last-child {flex-direction:row-reverse;text-align:right}
+.snapRead {text-align:center}
+@media(max-width:680px){
+  .snapDuel {display:grid;grid-template-columns:1fr 1fr;padding:12px}
+  .snapRead {grid-column:1/-1;grid-row:2;padding-top:9px;border-top:1px solid var(--border)}
+  .snapPlayer {gap:5px;font-size:12px}
+  #snapReview small {font-size:10px}
+  #snapReview header {padding:10px 12px}
+}

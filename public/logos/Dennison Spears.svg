@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Dennison Spears">
+  <title>Dennison Spears — Faceted spearhead</title>
+  <path fill="#5b2a86" stroke="#f3f6ff" stroke-width="8" stroke-linejoin="round" d="M6 60L30 24L93 7L76 70L40 94L45 70L22 93L7 78L30 55Z"/>
+  <path fill="#5b2a86" stroke="#101929" stroke-width="4" stroke-linejoin="round" d="M6 60L30 24L93 7L76 70L40 94L45 70L22 93L7 78L30 55Z"/>
+  <path fill="#39185c" d="M93 7L76 70L40 94L45 70L22 93L15 86L52 49Z"/>
+  <path fill="#101929" d="M9 79L39 49L51 61L21 91Z"/>
+  <path fill="#beb3d5" d="M13 78L37 54L46 63L22 87Z"/>
+  <path fill="#f8faff" d="M13 78L37 54L41 58L17 82Z"/>
+  <path fill="#5b2a86" d="M19 72L22 69L31 78L28 81ZM25 66L28 63L37 72L34 75Z"/>
+  <path fill="#ad86d7" d="M12 56L33 27L88 12L73 67L44 88L48 62L38 52Z"/>
+  <path fill="#c9c9d4" d="M17 53L35 30L86 14L70 65L47 83L51 59L41 49Z"/>
+  <path fill="#8290aa" d="M86 14L70 65L47 83L51 59L46 54Z"/>
+  <path fill="#f8faff" d="M17 53L35 30L86 14L47 34ZM47 83L67 62L86 14L70 65Z"/>
+  <path fill="#101929" d="M30 56L40 46L48 49L86 14L51 52L54 60L44 70L45 61L39 55Z"/>
+  <path fill="#5b2a86" d="M33 57L40 50L47 53L50 60L43 67L43 62L38 57Z"/>
+</svg>

@@ -61,9 +61,9 @@ module.exports = function createApi(ctx) {
   }
   function teamRef(id) {
     const t = IFL.getTeam(id);
-    return { id: t.id, abbr: t.abbr, name: t.full, city: t.city, nickname: t.name, colors: t.colors, logo: logoOf(t.id) };
+    return { id: t.id, abbr: t.abbr, name: t.full, city: t.city, nickname: t.name, placeholder: !!t.placeholder, colors: t.colors, logo: logoOf(t.id) };
   }
-  const divisionOf = (se, id) => { const d = IFL.divisionsFor(se.teams).find(x => x.teams.includes(id)); return d ? { id: d.id, name: d.name } : null; };
+  const divisionOf = (se, id) => { const d = IFL.divisionsFor(se.teams).find(x => x.teams.includes(id)); return d ? { id: d.id, name: d.name, conference: d.conference } : null; };
   function venueOut(v) { return v ? { name: v.name || null, town: v.town || null, host: v.host || null } : null; }
 
   // ------------------------------------------------------------ simulation cache (games are deterministic)
@@ -74,8 +74,8 @@ module.exports = function createApi(ctx) {
     if (cache.size > max) cache.delete(cache.keys().next().value);
     return v;
   }
-  const gameOpts = (g, rosters) => ({ playoff: !!g.playoff, rosters, out: g.out || [], venue: g.venue || undefined });
-  const gameKey = (se, g) => [se.number, g.gid, g.seed, (g.out || []).join(','), g.venue ? g.venue.host + g.venue.town : ''].join('|');
+  const gameOpts = (g, rosters) => ({ simVersion:g.simVersion, playoff: !!g.playoff, rosters, out: g.out || [], venue: g.venue || undefined });
+  const gameKey = (se, g) => [se.number, g.gid, g.seed, g.simVersion??1, (g.out || []).join(','), g.venue ? g.venue.host + g.venue.town : ''].join('|');
   function fullSim(se, g) { // the finished game plus its broadcast timeline
     return remember(fullCache, 24, gameKey(se, g), () => {
       const sim = IFL.simulateGame(g.home, g.away, g.seed, gameOpts(g, se.rosters));
@@ -120,7 +120,9 @@ module.exports = function createApi(ctx) {
     const sc = scoreOut(g, now, se);
     const stage = IFL.stageOf(g);
     const out = {
-      id: g.gid, season: se.number, week: g.week, label: g.label || null, stage, playoff: !!g.playoff,
+      id: g.gid, simVersion:g.simVersion??1, season: se.number, week: g.week, label: g.label || null, stage, playoff: !!g.playoff,
+      round: g.playoff ? g.label : null,
+      conference: /^P-(OFC|RFC)-/.exec(g.gid)?.[1] || null,
       status: sc.status, startsAt: iso(g.airStart), startsAtMs: g.airStart == null ? null : g.airStart,
       home: Object.assign(teamRef(g.home), { score: sc.home }), away: Object.assign(teamRef(g.away), { score: sc.away }),
       overtime: sc.ot, venue: venueOut(g.venue),
@@ -218,9 +220,9 @@ module.exports = function createApi(ctx) {
     const overall = IFL.standings(games).map((r, i) => Object.assign({ rank: i + 1 }, recordRow(r)));
     return {
       season: se.number, regularSeasonGamesPlayed: games.filter(g => g.result).length, regularSeasonGames: games.length,
-      divisions: divs.map(d => ({ id: d.id, name: d.name, teams: d.rows.map((r, i) => Object.assign({ rank: i + 1 }, recordRow(r))) })),
+      divisions: divs.map(d => ({ id: d.id, name: d.name, conference: d.conference, teams: d.rows.map((r, i) => Object.assign({ rank: i + 1 }, recordRow(r))) })),
       overall,
-      playoffs: se.playoffs ? { seeds: (se.playoffs.info || se.playoffs.seeds.map((id, i) => ({ id, seed: i + 1 }))).map(x => Object.assign({ seed: x.seed }, teamRef(x.id), { qualified: x.how || null })) } : null,
+      playoffs: se.playoffs ? { seeds: (se.playoffs.info || se.playoffs.seeds.map((id, i) => ({ id, seed: i + 1 }))).map(x => Object.assign({ seed: x.seed, conference: x.conference }, teamRef(x.id), { qualified: x.how || null })) } : null,
       champion: se.champion ? teamRef(se.champion) : null,
     };
   }
@@ -257,7 +259,7 @@ module.exports = function createApi(ctx) {
   function gameDetail(se, g, now, opt) {
     const sum = gameSummary(se, g, now), status = sum.status;
     const out = { game: sum, inactive: inactiveOut(se, g), venue: venueOut(g.venue) };
-    const popts = { rosters: se.rosters, out: g.out || [], playoff: !!g.playoff, venue: g.venue || undefined };
+    const popts = { rosters: se.rosters, out: g.out || [], simVersion:g.simVersion, playoff: !!g.playoff, venue: g.venue || undefined };
     if (status === 'scheduled') {
       out.winProbability = { home: round(IFL.pregameWinProb(g.home, g.away, popts), 3), basis: 'pregame' };
       return out;

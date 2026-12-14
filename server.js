@@ -15,11 +15,56 @@ const crypto = require('crypto');
 const os = require('os');
 const zlib = require('zlib');
 const IFL = require('./public/engine.js');
+const nextRound = require('./postseason');
 
 const PUB = path.join(__dirname, 'public');
-const DATA_DIR = path.resolve(process.env.IFL_DATA_DIR || path.join(__dirname, 'data'));
+const preview = process.argv.includes('--preview');
+const DATA_DIR = preview ? path.join(__dirname, '.preview') : path.resolve(process.env.IFL_DATA_DIR || path.join(__dirname, 'data'));
 const DB_FILE = path.join(DATA_DIR, 'league.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+// Validate an existing save before creating directories, credentials or caches.
+const checkUpgrade = process.argv.includes('--check-upgrade');
+const expanding = process.argv.includes('--expand-season5');
+function readSave() {
+  let raw;
+  try { raw = fs.readFileSync(DB_FILE, 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT' && !checkUpgrade && !expanding) return null;
+    throw error;
+  }
+  const save = JSON.parse(raw.trim());
+  const s = save?.season;
+  // A bootstrap database may specify the initial season counter and settings only.
+  if (!s && !checkUpgrade && !expanding && save?.settings && Number.isInteger(save.seasonNo) &&
+      Array.isArray(save.history) && !save.history.length) return save;
+  if (!s?.rosters || !Array.isArray(s.games) || !Array.isArray(save.history) ||
+      !save.settings || s.number !== save.seasonNo) {
+    throw Error('Unsupported league file. Check the data folder or restore a complete backup.');
+  }
+  return save;
+}
+function canExpand(save) {
+  const s = save.season;
+  return s.number === 5 && save.settings.paused && !s.playoffs && !s.champion &&
+    s.teams?.length === 12 && IFL.PRE_SPLIT.every(id => s.teams.includes(id) && s.rosters[id]?.length) &&
+    s.games.every(g => !g.result && g.airStart == null) && s.stats && !Object.keys(s.stats).length;
+}
+let db = readSave();
+if (checkUpgrade) {
+  const s = db.season;
+  const ids = s.teams || teamsFor(s.number);
+  console.log(DB_FILE);
+  console.log('Season %d | %d clubs | %d completed games | %d archived seasons | %s',
+    s.number, ids.length, s.games.filter(g=>g.result).length, db.history.length,
+    db.settings.paused ? 'paused' : 'active');
+  if (canExpand(db)) console.log('Ready for node server.js --expand-season5 on a backed-up copy.');
+  else if (s.number >= 5 && ids.length !== 24) {
+    console.error('Do not expand this save. Check the season, pause status and played games. See UPDATE.txt.');
+    process.exit(1);
+  } else console.log('No conversion needed. Start normally.');
+  process.exit(0);
+}
+if (expanding && !canExpand(db)) throw Error('Expected a paused, unplayed 12-club Season 5.');
 const BREAK_MS = 60 * 1000; // minimum break after a game before the next can start
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const thumbs = require('./thumbs.js')(path.join(DATA_DIR, 'thumbs')); // smaller copies of big logo files (originals untouched)
@@ -27,21 +72,21 @@ const videos = require('./videos.js')(path.join(DATA_DIR, 'videos'), { maxBytes:
 const LOGO_W = 384; // width the site asks for; enough for a 190px logo on a 2x screen
 
 // ------------------------------------------------------------------ config / password
-function readJSON(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'utf8').trim()); } catch (e) { return fallback; } }
+function readJSON(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'utf8').trim()); } catch (e) { if (e.code === 'ENOENT') return fallback; throw e; } }
 function writeJSON(file, obj, pretty) {
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(obj, null, pretty ? 2 : 0));
   fs.renameSync(tmp, file);
 }
 const config = readJSON(CONFIG_FILE, {});
-const PORT = +process.env.PORT || +config.port || 3000;
-const HOST = process.env.HOST || config.host || '0.0.0.0';
+const PORT = +process.env.PORT || +config.port || (preview ? 3055 : 3000);
+const HOST = preview ? '127.0.0.1' : process.env.HOST || config.host || '0.0.0.0';
 let ADMIN_PASSWORD = process.env.IFL_ADMIN_PASSWORD || config.adminPassword;
 if (!ADMIN_PASSWORD) {
   ADMIN_PASSWORD = crypto.randomBytes(9).toString('base64url');
   config.adminPassword = ADMIN_PASSWORD;
   writeJSON(CONFIG_FILE, config, true);
-  console.log('\n  No admin password was set, so one was generated and saved to data/config.json:');
+  console.log('\n  No admin password was set, so one was generated and saved to ' + CONFIG_FILE + ':');
   console.log('  Admin password: ' + ADMIN_PASSWORD + '\n');
 }
 const PW_HASH = crypto.createHash('sha256').update(ADMIN_PASSWORD).digest();
@@ -53,8 +98,8 @@ function checkPassword(pw) {
 
 // ------------------------------------------------------------------ database
 const DEFAULT_SETTINGS = { dailyStart: '19:00', seasonDays: 4, gapMin: 10, breakDays: 0, autoNext: true, paused: false };
-let db = readJSON(DB_FILE, null);
-if (!db) db = { version: 2, rev: 1, settings: Object.assign({}, DEFAULT_SETTINGS), seasonNo: 0, season: null, nextSeason: null, history: [] };
+
+if (!db) db = { version: 2, rev: 1, settings: { ...DEFAULT_SETTINGS, ...(preview ? {paused:true, autoNext:false, seasonDays:9} : {}) }, seasonNo: preview ? 4 : 0, season: null, nextSeason: null, history: [] };
 db.settings = Object.assign({}, DEFAULT_SETTINGS, db.settings);
 // The league's stadiums. A brand-new league starts with these; after that the admin's Stadiums panel owns them
 // (a league that already has its own list, even an empty one, is never overwritten). Teams without a stadium
@@ -84,7 +129,7 @@ process.on('SIGTERM', () => { save(); process.exit(0); });
 
 // ------------------------------------------------------------------ season calendar
 // A season spans `seasonDays` calendar days. Regular-season weeks are spread over the first days,
-// the semifinals get the second-to-last day and the IFL Bowl the last day. Games on a day start at
+// the last day holds all playoff rounds. Games on a day start at
 // `dailyStart` and follow each other every `gapMin` minutes. All times are the server's local time.
 // season format: how many regular-season weeks and games per week
 function fmtOf(S) {
@@ -92,17 +137,24 @@ function fmtOf(S) {
   const reg = S.games.filter(g => !g.playoff), weeks = reg.reduce((m, g) => Math.max(m, +g.week || 0), 0) || 10;
   return { weeks, perWeek: Math.round(reg.length / weeks) || 4 };
 }
-let _nextFmt = null;
-function recommendedDays(nTeams) { return nTeams >= 12 ? 6 : nTeams >= 10 ? 5 : 4; }
-function nextFormat() { // the format the next season will use (all current league teams)
-  if (!_nextFmt) { const w = IFL.makeSchedule(IFL.TEAMS.map(t => t.id), 'probe'); _nextFmt = { weeks: w.length, perWeek: w[0].length }; }
-  return _nextFmt;
+function recommendedDays(nTeams) { return nTeams >= 24 ? 9 : nTeams >= 12 ? 6 : nTeams >= 10 ? 5 : 4; }
+function teamsFor(number) {
+  return number >= 5 ? IFL.TEAMS.map(t => t.id) : number === 1 ? IFL.ORIGINAL_TEAMS : IFL.PRE_SPLIT;
+}
+const formats = new Map();
+function nextFormat() {
+  const ids = teamsFor(db.seasonNo + 1);
+  if (!formats.has(ids.length)) {
+    const w = IFL.makeSchedule(ids, 'probe');
+    formats.set(ids.length, { weeks: w.length, perWeek: w[0].length, teams: ids.length });
+  }
+  return formats.get(ids.length);
 }
 function hhmm() { return db.settings.dailyStart.split(':').map(Number); }
 function addDays(ms, n) { const d = new Date(ms); d.setDate(d.getDate() + n); d.setHours(0, 0, 0, 0); return d.getTime(); }
 function slotTime(S, day, k) { const [hh, mm] = hhmm(); const d = new Date(S.day0); d.setDate(d.getDate() + day); d.setHours(hh, mm, 0, 0); return d.getTime() + k * db.settings.gapMin * 60000; }
 function firstDay(after) { const [hh, mm] = hhmm(); const d = new Date(after); d.setHours(hh, mm, 0, 0); if (d.getTime() < after) d.setDate(d.getDate() + 1); d.setHours(0, 0, 0, 0); return d.getTime(); }
-// Regular-season weeks are spread evenly over every day but the last; the last day is finals day (both semifinals, then the IFL Bowl).
+// Regular-season weeks are spread evenly over every day but the last; the last day is reserved for the playoffs.
 function layout(s, F) {
   const D = s.seasonDays, regDays = Math.max(1, D - 1);
   return { regDays, semisDay: D - 1, finalDay: D - 1, weeks: (F || nextFormat()).weeks };
@@ -112,7 +164,7 @@ function maxGamesPerDay(s, F) {
   F = F || nextFormat();
   const lay = layout(s, F), per = {};
   for (let w = 1; w <= F.weeks; w++) { const d = weekDay(lay, w); per[d] = (per[d] || 0) + F.perWeek; }
-  per[lay.semisDay] = (per[lay.semisDay] || 0) + 2; per[lay.finalDay] = (per[lay.finalDay] || 0) + 1;
+  per[lay.semisDay] = (per[lay.semisDay] || 0) + (F.perWeek === 12 ? 6 : 2); per[lay.finalDay] = (per[lay.finalDay] || 0) + 1;
   return Math.max(...Object.values(per));
 }
 function assignPlan(S) {
@@ -144,7 +196,7 @@ function reschedule(forceFirstAt) {
   let first = true;
   for (const g of pending) {
     const planned = slotTime(S, g.day, g.k);
-    // the IFL Bowl gets a 5-minute pregame show after the semifinals
+    // the IFL Bowl gets a 5-minute pregame show after the preceding round
     let floor = t;
     if (g.gid === 'P-F') { const semiEnd = Math.max(0, ...S.games.filter(x => x.playoff && x.gid !== 'P-F' && x.airStart != null).map(x => x.airStart + x.dur)); floor = Math.max(t, semiEnd + 5 * 60000); }
     const at = first && forceFirstAt ? Math.max(forceFirstAt, t) : Math.max(planned, floor);
@@ -158,14 +210,14 @@ function estimateEnd() {
   let last = 0;
   for (const g of S.games) if (g.airStart) last = Math.max(last, g.airStart + g.dur);
   if (!S.games.find(g => g.gid === 'P-F')) {
-    const kf = S.games.filter(g => g.day === lay.finalDay && !g.playoff).length + (lay.semisDay === lay.finalDay ? 2 : 0);
+    const kf = S.games.filter(g => g.day === lay.finalDay && !g.playoff).length + (fmtOf(S).perWeek === 12 ? 6 : 2);
     last = Math.max(last, slotTime(S, lay.finalDay, kf) + 7.5 * 60000);
   }
   return last;
 }
 
 // ------------------------------------------------------------------ season lifecycle
-function simOpts(g, rosters) { return { playoff: !!g.playoff, rosters: rosters || db.season.rosters, out: g.out || [], venue: g.venue || undefined }; }
+function simOpts(g, rosters) { return { simVersion:g.simVersion, playoff: !!g.playoff, rosters: rosters || db.season.rosters, out: g.out || [], venue: g.venue || undefined }; }
 
 // ------------------------------------------------------------------ stadiums & venues
 // Rules:
@@ -179,7 +231,7 @@ function simOpts(g, rosters) { return { playoff: !!g.playoff, rosters: rosters |
 const FOUNDER = 'MIS';
 const squashTown = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 function townCoords(town, fallbackId) {
-  const t = IFL.TEAMS.find(x => squashTown(x.city) === squashTown(town)) || IFL.getTeam(fallbackId);
+  const t = IFL.TEAMS.find(x => IFL.located(x) && squashTown(x.city) === squashTown(town)) || IFL.getTeam(fallbackId);
   return { x: t.x, z: t.z };
 }
 function stadiumVenue(owner) {
@@ -236,7 +288,7 @@ function archiveSeason() {
     number: S.number, seed: S.seed, format: S.format || null, teams: S.teams || IFL.ORIGINAL_TEAMS, startedAt: S.createdAt, endedAt: Date.now(), done: !!S.champion,
     champion: S.champion, runnerUp, seeds: S.playoffs ? S.playoffs.seeds : null, seedInfo: S.playoffs ? S.playoffs.info || null : null,
     standings: st.map(r => ({ id: r.id, w: r.w, l: r.l, t: r.t, pf: r.pf, pa: r.pa })),
-    games: S.games.filter(g => g.result).map(g => ({ gid: g.gid, week: g.week, home: g.home, away: g.away, seed: g.seed, playoff: !!g.playoff, label: g.label || null, airStart: g.airStart, out: g.out || [], venue: g.venue || null, result: g.result })),
+    games: S.games.filter(g => g.result).map(g => ({ gid: g.gid, week: g.week, home: g.home, away: g.away, seed: g.seed, simVersion:g.simVersion, playoff: !!g.playoff, label: g.label || null, airStart: g.airStart, out: g.out || [], venue: g.venue || null, result: g.result })),
     stats: S.stats, rosters: S.rosters, offseason: S.offseason || null, teamRatings: S.teamRatings || null,
   });
 }
@@ -250,6 +302,12 @@ function draftOrder(S) {
   const playoff = S.playoffs.seeds.filter(id => !late.includes(id));
   return worstFirst.filter(id => !S.playoffs.seeds.includes(id)).concat(worstFirst.filter(id => playoff.includes(id)), late);
 }
+function regularSchedule(teams, seed, rosters) {
+  const weeks = IFL.makeSchedule(teams, seed);
+  const games = [];
+  weeks.forEach(w => w.forEach(g => games.push(prepGame({ gid: g.gid, week: g.week, home: g.home, away: g.away, seed: g.seed, simVersion:IFL.seasonSimulation(db.seasonNo), playoff: false, out: [], airStart: null, result: null }, rosters))));
+  return { weeks, games };
+}
 function newSeason(firstGameAfter) {
   const prev = db.season;
   if (prev) archiveSeason();
@@ -258,16 +316,15 @@ function newSeason(firstGameAfter) {
   let rosters, report = null;
   if (prev && prev.rosters) { const o = IFL.offseason(prev.rosters, draftOrder(prev), seed, db.seasonNo); rosters = o.rosters; report = o.report; }
   else rosters = IFL.initialRosters();
-  const teams = IFL.TEAMS.map(t => t.id);
+  const teams = teamsFor(db.seasonNo);
+  if (!prev) rosters = Object.fromEntries(teams.map(id => [id, rosters[id]]));
   const joined = teams.filter(id => !rosters[id]);
   for (const id of joined) rosters[id] = IFL.expansionRoster(id, rosters, seed);
   if (joined.length && report) report.expansion = joined;
   // a bigger league needs more nights: lengthen the season once when it grows (the admin can change it back)
   const wantDays = recommendedDays(teams.length);
-  if (prev && joined.length && db.settings.seasonDays < wantDays && !db.settings.expansionDays) { db.settings.seasonDays = wantDays; db.settings.expansionDays = true; console.log('League grew: season length set to ' + wantDays + ' days.'); }
-  const weeks = IFL.makeSchedule(teams, seed);
-  const games = [];
-  weeks.forEach(w => w.forEach(g => games.push(prepGame({ gid: g.gid, week: g.week, home: g.home, away: g.away, seed: g.seed, playoff: false, out: [], airStart: null, result: null }, rosters))));
+  if (prev && joined.length && db.settings.seasonDays < wantDays && (!db.settings.expansionDays || teams.length === 24)) { db.settings.seasonDays = wantDays; db.settings.expansionDays = true; console.log('League grew: season length set to ' + wantDays + ' days.'); }
+  const { weeks, games } = regularSchedule(teams, seed, rosters);
   db.season = { number: db.seasonNo, seed, format: 'div' + weeks.length, teams, divisions: IFL.divisionsFor(teams), createdAt: Date.now(), day0: firstDay(Math.max(Date.now(), firstGameAfter || 0)), games, stats: {}, playoffs: null, champion: null,
     rosters, injuries: {}, offseason: report, teamRatings: IFL.teamRatings(rosters) };
   if (report) console.log(`Offseason: ${report.retired.length} retirements, ${report.drafted.length} rookies drafted.`);
@@ -328,18 +385,12 @@ function advance() {
     const seeds = IFL.playoffSeeds(reg);
     const s = seeds.map(x => x.id);
     S.playoffs = { seeds: s, info: seeds };
-    S.games.push(prepGame({ gid: 'P-SF1', week: 'P', home: s[0], away: s[3], seed: S.seed + '-SF1', playoff: true, label: 'Semifinal', out: [], airStart: null, result: null }));
-    S.games.push(prepGame({ gid: 'P-SF2', week: 'P', home: s[1], away: s[2], seed: S.seed + '-SF2', playoff: true, label: 'Semifinal', out: [], airStart: null, result: null }));
-    applyVenues(S); computeOuts(S); reschedule();
   }
-  if (S.playoffs && !S.games.find(g => g.gid === 'P-F')) {
-    const semis = S.games.filter(g => g.gid === 'P-SF1' || g.gid === 'P-SF2');
-    if (semis.length === 2 && semis.every(g => g.result)) {
-      const win = g => g.result.score[0] > g.result.score[1] ? g.home : g.away;
-      const w1 = win(semis[0]), w2 = win(semis[1]);
-      const seedOf = id => S.playoffs.seeds.indexOf(id);
-      const [h, a] = seedOf(w1) < seedOf(w2) ? [w1, w2] : [w2, w1];
-      S.games.push(prepGame({ gid: 'P-F', week: 'P', home: h, away: a, seed: S.seed + '-F', playoff: true, label: 'IFL Bowl', out: [], airStart: null, result: null }));
+  if (S.playoffs && !S.champion) {
+    const games = nextRound(S);
+    if (games.length) {
+      for (const game of games) S.games.push(prepGame({ ...game, week:'P', playoff:true, simVersion:IFL.seasonSimulation(S.number),
+        seed:S.seed + game.gid.slice(1), out:[], airStart:null, result:null }));
       applyVenues(S); computeOuts(S); reschedule();
     }
   }
@@ -365,31 +416,57 @@ function tick() {
   if (db.season) {
     for (const g of db.season.games) if (!g.result && g.airStart != null && g.airStart + g.dur <= now) finalize(g);
   }
-  if (db.nextSeason && now >= db.nextSeason.createAt) newSeason(db.nextSeason.firstGame - 1000);
+  if (!db.settings.paused && db.nextSeason && now >= db.nextSeason.createAt) newSeason(db.nextSeason.firstGame - 1000);
   save();
 }
-if (db.season && !db.season.rosters) { // league data from before rosters/injuries existed: start fresh
-  console.log('Older league data found: starting a fresh league (Season 1).');
-  db = { version: 3, rev: db.rev + 1, settings: db.settings, venues: db.venues, seasonNo: 0, season: null, nextSeason: null, history: [] };
+// Opt-in conversion of a paused, unplayed twelve-club Season 5. Never run another draft.
+if (expanding) {
+  const S = db.season;
+  const backup = path.join(DATA_DIR, 'pre-split-' + Date.now() + '.json');
+  fs.copyFileSync(DB_FILE, backup, fs.constants.COPYFILE_EXCL);
+  S.teams = teamsFor(5);
+  const added = S.teams.filter(id => !S.rosters[id]);
+  for (const id of added) S.rosters[id] = IFL.expansionRoster(id, S.rosters, S.seed);
+  if (S.offseason) S.offseason.expansion = added;
+  const { weeks, games } = regularSchedule(S.teams, S.seed, S.rosters);
+  Object.assign(S, { games, format: 'div' + weeks.length, divisions: IFL.divisionsFor(S.teams),
+    teamRatings: IFL.teamRatings(S.rosters) });
+  db.settings.seasonDays = Math.max(db.settings.seasonDays, recommendedDays(S.teams.length));
+  applyVenues(S);
+  reschedule();
+  writeJSON(DB_FILE, db);
+  console.log('Season 5 expanded. Original saved to ' + backup);
+  process.exit(0);
 }
 if (!db.season) newSeason();
 // re-time games that haven't aired yet (e.g. after an update that changed broadcast pacing)
 if (db.season) {
-  let changed = applyVenues(db.season);
-  for (const g of db.season.games) if (!g.result && !(g.airStart != null && g.airStart <= Date.now())) { const d = g.dur; prepGame(g, db.season.rosters); if (g.dur !== d) changed = true; }
+  // Pin old broadcasts before any re-timing. A started game must keep the
+  // same plays even if this process was offline when its slot ended.
+  const now=Date.now();
+  let changed=false;
+  for(const g of db.season.games){
+    const version = IFL.fixtureSimulation(g, now);
+    if (g.simVersion === version) continue;
+    g.simVersion = version;
+    changed = true;
+  }
+  changed=applyVenues(db.season)||changed;
+  for (const g of db.season.games) if (!g.result && !(g.airStart != null && g.airStart <= now)) { const d = g.dur; prepGame(g, db.season.rosters); if (g.dur !== d) changed = true; }
   if (changed) reschedule();
 }
 setInterval(tick, 1000);
 tick();
 
 // ------------------------------------------------------------------ http helpers
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif' };
+const TYPES = { '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif' };
 // Team logos: any image in public/logos named after the team (id, city, mascot or full name, any case/spacing).
 const LOGO_DIR = path.join(PUB, 'logos');
 const squash = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
 function findLogos() {
   let files = [];
   try { files = fs.readdirSync(LOGO_DIR).filter(f => /\.(png|webp|svg|jpe?g|gif)$/i.test(f)); } catch (e) { return {}; }
+  files.sort((a,b) => Number(/\.svg$/i.test(b)) - Number(/\.svg$/i.test(a)));
   const out = {};
   for (const t of IFL.TEAMS) {
     const keys = [t.id, t.city, t.name, t.city + t.name].map(squash);
@@ -454,6 +531,7 @@ async function serveStatic(req, res, p, url) {
   const squash = COMPRESSIBLE.test(type);
   if (squash) head['Vary'] = 'Accept-Encoding';
   if (etagMatches(req.headers['if-none-match'], etag)) { res.writeHead(304, head); return res.end(); }
+  if (ext === '.mp4') return videos.streamVideo(req, res, file, st.size, head);
   const enc = squash ? pickEncoding(req) : null;
   if (enc) {
     const body = await remember(file + '|' + etag + '|' + enc, async () => compress(enc, await fs.promises.readFile(file), 9));
@@ -533,12 +611,12 @@ function publicState() {
     rev: db.rev, now: Date.now(), engineVersion: IFL.VERSION,
     tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
     settings: db.settings, calendar: Object.assign({ maxPerDay: maxGamesPerDay(db.settings, fmtOf(S)), regWeeks: fmtOf(S).weeks, perWeek: fmtOf(S).perWeek,
-      next: Object.assign({ maxPerDay: maxGamesPerDay(db.settings, nextFormat()), teams: IFL.TEAMS.length, recommendedDays: recommendedDays(IFL.TEAMS.length), autoBump: !db.settings.expansionDays }, nextFormat()),
+      next: Object.assign({ maxPerDay: maxGamesPerDay(db.settings, nextFormat()), recommendedDays: recommendedDays(nextFormat().teams), autoBump: !db.settings.expansionDays || db.seasonNo === 4 }, nextFormat()),
       teamsNow: S && S.teams ? S.teams.length : IFL.ORIGINAL_TEAMS.length }, layout(db.settings, fmtOf(S))),
     nextSeasonAt: db.nextSeason ? db.nextSeason.firstGame : null, estimatedEnd: estimateEnd(),
     season: S && { number: S.number, seed: S.seed, format: S.format, teams: S.teams || IFL.ORIGINAL_TEAMS, createdAt: S.createdAt, champion: S.champion, playoffs: S.playoffs, stats: S.stats,
       rosters: S.rosters, injuries: S.injuries, offseason: S.offseason || null, teamRatings: S.teamRatings || null,
-      games: S.games.map(g => ({ gid: g.gid, week: g.week, home: g.home, away: g.away, seed: g.seed, playoff: g.playoff, label: g.label || null, airStart: g.airStart, dur: g.dur, out: g.out || [], venue: g.venue || null, result: g.result })) },
+      games: S.games.map(g => ({ gid: g.gid, week: g.week, home: g.home, away: g.away, seed: g.seed, simVersion:g.simVersion, playoff: g.playoff, label: g.label || null, airStart: g.airStart, dur: g.dur, out: g.out || [], venue: g.venue || null, result: g.result })) },
     venues: db.venues, bowlVenue: S ? bowlVenue(S) : null,
     historyIndex: db.history.map(h => ({ number: h.number, champion: h.champion, runnerUp: h.runnerUp, done: h.done, endedAt: h.endedAt, teamRatings: h.teamRatings || null })),
   };
@@ -551,7 +629,7 @@ const admin = {
     const s = Object.assign({}, db.settings); // validate on a copy so a bad value changes nothing
     if (b.dailyStart != null) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.dailyStart)) throw new Error('Daily start must be HH:MM (24h).'); s.dailyStart = b.dailyStart; }
     if (b.seasonDays != null) { const n = Math.round(+b.seasonDays); if (!(n >= 1 && n <= 60)) throw new Error('Season length must be 1–60 days.'); s.seasonDays = n; }
-    if (b.gapMin != null) { const n = Math.round(+b.gapMin); if (!(n >= 9 && n <= 240)) throw new Error('Minutes between games must be 9–240 (a game airs for about 7 minutes, up to ~9.5 with overtime).'); s.gapMin = n; }
+    if (b.gapMin != null) { const n = Math.round(+b.gapMin); if (!(n >= 9 && n <= 240)) throw new Error('Minutes between games must be 9–240 (games average 8 minutes and can run longer).'); s.gapMin = n; }
     if (b.breakDays != null) { const n = Math.round(+b.breakDays); if (!(n >= 0 && n <= 60)) throw new Error('Break between seasons must be 0–60 days.'); s.breakDays = n; }
     if (b.autoNext != null) s.autoNext = !!b.autoNext;
     if (Math.max(maxGamesPerDay(s, fmtOf(db.season)), maxGamesPerDay(s, nextFormat())) * s.gapMin > 1440) throw new Error('That many games per day with that gap does not fit in one day. Use more season days or a shorter gap.');
@@ -578,7 +656,7 @@ const admin = {
   },
   simAll: () => {
     let guard = 0;
-    while (db.season && !db.season.champion && guard++ < 200) {
+    while (db.season && !db.season.champion && guard++ < db.season.games.length) {
       const now = Date.now();
       const g = db.season.games.find(x => !x.result && !(x.airStart != null && x.airStart <= now));
       if (!g) break;

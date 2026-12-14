@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="Westfield Vanguards">
+  <title>Westfield Vanguards</title>
+  <g stroke-linejoin="round" fill="#103b38">
+    <path stroke="#fff" stroke-width="6" d="M7 25h61l32 33 32-33h61l-11 38-15 9 8 6-16 33-15 7 6 6-50 67-50-67 6-6-15-7-16-33 8-6-15-9Z"/>
+    <path fill="#6ce5a1" d="m18 34 46 1 36 96 36-96 46-1-8 22-24 13 16 11-13 25-18 9 5 9-40 54-40-54 5-9-18-9-13-25 16-11-24-13Z"/>
+    <path fill="#208064" d="M100 131v46l40-54-5-9 18-9 13-25-16-11 24-13 8-22-31 13Z"/>
+    <path fill="#103b38" d="M28 42h24l48 105 48-105h24l-33 36 14 6-25 19 5 7-33 51-33-51 5-7-25-19 14-6Z"/>
+    <path fill="#fff" d="m100 12 23 48-23 51-23-51Z" stroke="#103b38" stroke-width="6"/>
+    <path fill="#f3bd55" d="m100 20 18 40-18 42Z"/>
+  </g>
+</svg>

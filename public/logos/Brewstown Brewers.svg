@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="Brewstown Brewers">
+  <title>Brewstown Brewers</title>
+  <g stroke-linejoin="round" fill="#522039">
+    <path stroke="#fff" stroke-width="6" d="M97 8Q175 9 187 89q4 62-59 89l-28 15-33-16Q6 144 14 80 28 9 97 8Z"/>
+    <circle cx="100" cy="93" r="73" fill="none" stroke="#ffc455" stroke-width="7"/>
+    <path fill="#ffc455" d="M100 170Q44 153 38 107l31 21-6-22 32 34 5-32 5 32 32-34-6 22 31-21q-6 46-62 63Z"/>
+    <path fill="#fff1cd" stroke="#522039" stroke-width="8" fill-rule="evenodd" d="M54 38h60q50 0 35 37l-13 11q22 15 4 41l-23 11H39l7-21h10l15-58H50Zm42 22-5 19h19q21-19 2-19Zm-10 39-5 19h23q22-19 1-19Z"/>
+    <path fill="#f19b31" d="m50 129 5-8h56l23-8-17 16Z"/>
+  </g>
+</svg>

@@ -2,3 +2,8 @@
 # Windows thumbnail caches
 Thumbs.db
 Desktop.ini
+
+/data/
+/.preview/
+
+/node_modules/

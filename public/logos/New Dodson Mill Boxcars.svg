@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="New Dodson Mill Boxcars">
+  <title>New Dodson Mill Boxcars — Freight on the move</title>
+  <path fill="#101929" stroke="#f3f6ff" stroke-width="8" stroke-linejoin="round" d="M6 22L67 12L94 27V64L85 69L93 78L68 86L54 81L25 89L7 80L13 72L7 69V30Z"/>
+  <path fill="#101929" stroke="#101929" stroke-width="4" stroke-linejoin="round" d="M6 22L67 12L94 27V64L85 69L93 78L68 86L54 81L25 89L7 80L13 72L7 69V30Z"/>
+  <path fill="#872d31" d="M9 29L66 18V66L9 62ZM69 18L91 30V60L69 66Z"/>
+  <path fill="#ffbc51" d="M8 24L66 14L91 28L69 23L8 32ZM11 35L15 34V57H11ZM19 34L23 33V57H19ZM52 29L57 28V60H52ZM60 28L64 27V60H60ZM10 60L65 63V68L10 64Z"/>
+  <path fill="#f8faff" d="M9 24L66 15L59 19L9 28ZM10 60L64 63L49 64L10 62Z"/>
+  <path fill="#101929" d="M25 32L50 28V62L25 60Z"/>
+  <path fill="#e54a32" d="M28 34L47 31V59L28 57Z"/>
+  <path fill="#ffbc51" d="M28 34L47 31V35L28 37ZM28 40L47 38V41L28 43ZM28 46L47 45V48L28 49ZM28 52H47V55H28ZM71 27L88 33V57L71 62Z"/>
+  <path fill="#872d31" d="M75 33L85 36L80 42ZM75 56L85 54L80 48ZM74 39L78 45L74 51ZM86 40V51L82 45Z"/>
+  <path fill="#ffbc51" d="M69 68L86 63L78 69L70 72ZM8 79L26 76L36 79L24 85ZM46 75L59 75L84 79L68 83Z"/>
+  <path fill="#101929" d="M11 68L66 70L66 74L22 78Z"/>
+  <circle cx="21" cy="71" r="7" fill="#f8faff"/>
+  <circle cx="21" cy="71" r="4" fill="#101929"/>
+  <circle cx="21" cy="71" r="2" fill="#ffbc51"/>
+  <circle cx="55" cy="74" r="7" fill="#f8faff"/>
+  <circle cx="55" cy="74" r="4" fill="#101929"/>
+  <circle cx="55" cy="74" r="2" fill="#ffbc51"/>
+  <path fill="#bd3e30" d="M30 69L46 70L42 74L33 73Z"/>
+</svg>

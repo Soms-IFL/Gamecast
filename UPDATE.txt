@@ -1,0 +1,73 @@
+IFL GAMECAST  |  SEASON 5 UPDATE
+Read this before starting the server. Requires Node.js 18 or newer.
+No npm install, setup wizard or new admin password is needed for an update.
+
+1. Protect the current league
+
+Pause scheduling in Admin, let any live game finish and stop the old server.
+Keep a separate backup of the entire installation and any external data
+folder. Keep the backup private. It contains credentials and saved games.
+
+2. Prepare a working copy
+
+Extract this ZIP into a new folder. Copy the old server's entire data folder
+beside the new server.js, including league.json, config.json and videos.
+If the service uses IFL_DATA_DIR, make a copy of that folder and set the
+variable to the copy for the checks below. Use the same variable for every
+command. Never run two servers against one save.
+
+3. Check the save
+
+In the folder containing the new server.js run
+
+    node server.js --check-upgrade
+
+This command only reads league.json. Check the printed path, season number,
+club count and archive count. If the file is missing or the numbers are
+unexpected, stop and locate the correct save. Starting normally without a
+league.json creates a new Season 1.
+
+* Already at 24 clubs, or still in Seasons 1 to 4
+  Skip conversion. The new alignment starts when Season 5 is created.
+
+* Paused Season 5 with 12 clubs and no games played
+  Only when the check says it is ready, run once on the working copy
+
+    node server.js --expand-season5
+    node server.js --check-upgrade
+
+  This saves a separate pre-split backup and replaces the unplayed schedule.
+  The original draft, existing rosters and past seasons stay intact. Expect
+  24 clubs and 192 regular-season fixtures. The league stays paused.
+
+* Season 5 with 12 clubs and games already played
+  Keep the original installation running after the check. The automatic
+  conversion cannot preserve a partially played schedule. Do not reset.
+
+4. Put the update online
+
+Keep the old installation backed up. Use the new folder at the usual server
+path and keep the original service settings, startup scripts and permissions.
+If using IFL_DATA_DIR, point the service to the verified working copy.
+Start the usual service or run
+
+    node server.js
+
+Check History, Timeline, Teams and Admin. Confirm the season, rosters,
+stadiums, archive and kickoff times before resuming the schedule. Refresh
+open browser tabs. The normal server uses the existing port and credentials.
+Avoid the reset and new-season buttons during this update.
+
+Season 5 runs one broadcast at a time. The default split calendar covers
+eight regular-season days and a ninth day for the playoffs. Game rules and
+offseason progression use the original engine. Upcoming broadcast lengths
+are recalculated on startup. Completed games keep their saved results.
+
+ROLLBACK
+Stop the new server and restore the old installation with its matching data
+backup and service settings. Keep any newer data separately. Restoring a
+backup returns the league to the point when that backup was made.
+
+This distribution deliberately excludes saves, passwords, generated replay
+files, local experiments and development caches. The bundled film, 3D assets
+and all 24 SVG club crests are included. See README.md for further details.

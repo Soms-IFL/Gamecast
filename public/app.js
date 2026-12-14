@@ -24,6 +24,8 @@ async function loadLogos() {
   // opened as a file (no server): probe a few likely names
   const probe = src => new Promise(res => { const i = new Image(); i.onload = () => res(src); i.onerror = () => res(null); i.src = src; });
   await Promise.all(T.map(async t => {
+    const svg = await probe('logos/' + encodeURIComponent(t.full) + '.svg');
+    if (svg) { LOGOS[t.id] = svg; return; }
     for (const n of [t.id, t.name.toLowerCase().replace(/ /g, '-'), t.city.toLowerCase().replace(/ /g, '-')]) { const ok = await probe('logos/' + n + '.png'); if (ok) { LOGOS[t.id] = ok; return; } }
   }));
 }
@@ -121,10 +123,10 @@ function nextGame() { const n = serverNow(); return seasonGames().filter(g => g.
 const liveSims = new Map();
 function liveState(g) {
   if (!g || g.airStart == null) return null;
-  const key = g.gid + '|' + g.seed + '|' + (g.out || []).join(',') + '|' + (g.venue ? g.venue.host + g.venue.town : '');
+  const key = (g.simVersion??1) + '|' + g.gid + '|' + g.seed + '|' + (g.out || []).join(',') + '|' + (g.venue ? g.venue.host + g.venue.town : '');
   let s = liveSims.get(key);
   if (!s) {
-    const sim = IFL.simulateGame(g.home, g.away, g.seed, { playoff: !!g.playoff, rosters: curRosters(), out: g.out || [], venue: g.venue || undefined });
+    const sim = IFL.simulateGame(g.home, g.away, g.seed, { simVersion:g.simVersion, playoff: !!g.playoff, rosters: curRosters(), out: g.out || [], venue: g.venue || undefined });
     s = { sim, tl: IFL.timeline(sim.events, IFL.stageOf(g)) };
     liveSims.set(key, s); if (liveSims.size > 6) liveSims.delete(liveSims.keys().next().value);
   }
@@ -150,15 +152,20 @@ function lastFinished() { const n = serverNow(); return seasonGames().filter(g =
 function gameLabel(g) { return g.label ? g.label : 'Week ' + g.week; }
 
 // ---------------------------------------------------------------- tabs
-document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => showView(b.dataset.v));
+const tabs = Array.from(document.querySelectorAll('#tabs button'));
+const requestedTab = () => tabs.find(b => b.dataset.v === location.hash.replace(/^#\/?/, ''))?.dataset.v;
+tabs.forEach(b => b.onclick = () => showView(b.dataset.v));
+window.addEventListener('hashchange', () => showView(requestedTab() || 'home'));
 let view = 'game';
-function showView(v) {
+function showView(v, jumpToArchive = false) {
   view = v;
+  if (location.protocol !== 'file:' && location.hash !== '#/'+v) history.replaceState(null, '', '#/'+v);
   document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.v === v));
   document.querySelectorAll('.view').forEach(x => x.classList.toggle('on', x.id === 'v-' + v));
   if (v === 'home') renderHome();
   if (v === 'season') renderSeason();
-  if (v === 'history') renderHistory();
+  if (v === 'history') renderHistory(jumpToArchive);
+  if (v === 'timeline') renderTimeline();
   if (v === 'former') renderFormer();
   if (v === 'records') renderRecords();
   if (v === 'teams') renderTeams();
@@ -220,11 +227,7 @@ function drawField(home, away) {
     s('circle', { cx: X(50), cy: Y(26.65), r: 74, fill: 'rgba(255,255,255,.9)', stroke: home.colors[0], 'stroke-width': 5 }, gr);
     s('image', { href: LOGOS[home.id], x: X(50) - 58, y: Y(26.65) - 58, width: 116, height: 116, preserveAspectRatio: 'xMidYMid meet' }, gr);
   } else {
-    const sh = s('g', { transform: `translate(${X(50) - 34} ${Y(26.65) - 40}) scale(2)`, opacity: .88 }, gr);
-    s('path', { d: 'M17 1 L32 6 V19 C32 29 25 35 17 39 C9 35 2 29 2 19 V6 Z', fill: '#fff' }, sh);
-    s('path', { d: 'M17 4 L29 8 V19 C29 27.5 23.5 32.5 17 35.8 C10.5 32.5 5 27.5 5 19 V8 Z', fill: home.colors[0] }, sh);
-    s('path', { d: 'M17 4 L29 8 V15 H5 V8 Z', fill: home.colors[1] }, sh);
-    const mt = s('text', { x: 17, y: 27.5, 'text-anchor': 'middle', 'font-family': 'Barlow Condensed', 'font-weight': 800, 'font-size': 11.5, fill: ink(home.colors[0]) }, sh); mt.textContent = 'IFL';
+    s('image', { href: 'IFL.svg', x: X(50) - 50, y: Y(26.65) - 54, width: 100, height: 108 }, gr);
   }
   L.trail = s('g', {});
   L.lines = s('g', {});
@@ -339,18 +342,74 @@ let game = null; // the incrementally-stepped Game used for live stats
 let followLive = true;
 let localSpeed = store.get('ifl-speed2') || 1;
 
+// Keep a single renderer across games, including replay seeks and theater moves.
+let arenaRenderer, arenaLoading, spatial = false, angle = 0;
+let night = store.get('ifl-light') === 'night';
+function lightLabel(){
+  $('#lights').textContent = night ? 'Night' : 'Day';
+  $('#lights').setAttribute('aria-pressed', night);
+}
+lightLabel();
+$('#lights').onclick = () => {
+  night = !night;
+  store.set('ifl-light', night ? 'night' : 'day');
+  lightLabel();
+  if (P) arenaFrame(vtime());
+};
+const angles = ['Auto','Sideline','Chase','High','Stadium'];
+function arenaFallback(error) {
+  console.warn('3D unavailable', error);
+  changeView(false);
+  $('#view3').disabled = true;
+  $('#view3').textContent = '3D unavailable';
+  $('#view3').title = 'Enable WebGL 2 and reload to try again.';
+}
+function arenaFrame(time) {
+  if (!spatial || !arenaRenderer || !P || !$('#arena').clientWidth || document.hidden) return;
+  try { arenaRenderer.draw(P, game.teams, time, angle, LOGOS, pathSegs, night); }
+  catch (error) { arenaFallback(error); }
+}
+async function changeView(use3D) {
+  spatial = use3D;
+  store.set('ifl-spatial', spatial ? '3d' : '2d');
+  $('#view3').setAttribute('aria-pressed', spatial);
+  $('#view2').setAttribute('aria-pressed', !spatial);
+  if (spatial && !arenaRenderer) {
+    $('#view3').textContent = 'Loading 3D…';
+    try {
+      arenaLoading ||= import('./arena.js').then(m => m.createArena($('#arena')));
+      arenaRenderer = await arenaLoading;
+      $('#view3').textContent = '3D Broadcast';
+    } catch (error) { arenaFallback(error); return; }
+  }
+  $('#arena').hidden = $('#angle').hidden = $('#lights').hidden = !spatial;
+  $('#arena').parentElement.classList.toggle('spatial', spatial);
+  if (P && spatial) arenaFrame(vtime());
+}
+$('#view3').onclick = () => changeView(true);
+$('#view2').onclick = () => changeView(false);
+$('#angle').onclick = () => {
+  angle = (angle+1)%angles.length;
+  $('#angle').textContent = angles[angle];
+  if (P) arenaFrame(vtime());
+};
+$('#arena').addEventListener('webglcontextlost', arenaFallback);
+
 function loadPlayer(o, reuse) { // reuse: the previous player of the same game (scrubbing back), so it is not simulated again
   if (P) caf(P.anim);
-  const gopts = { playoff: !!o.playoff, rosters: o.rosters || curRosters(), out: o.out || [], venue: o.venue || undefined };
+  Presentation.stop();
+  if(o.simVersion==null)o.simVersion=IFL.seasonSimulation();
+  const gopts = { simVersion:o.simVersion, playoff: !!o.playoff, rosters: o.rosters || curRosters(), out: o.out || [], venue: o.venue || undefined };
   const same = reuse && reuse.o === o;
   const full = same ? reuse.full : IFL.simulateGame(o.home, o.away, o.seed, gopts);
   const stage = IFL.stageOf(o);
-  const tl = same ? reuse.tl : IFL.timeline(full.events, stage);
+  const tl = same ? reuse.tl : o.mode === 'exh' ? IFL.exhibitionTimeline(full.events, stage) : IFL.timeline(full.events, stage);
   const last = tl[tl.length - 1];
   game = new IFL.Game(o.home, o.away, Object.assign({ seed: o.seed }, gopts));
   P = { o, stage, full, tl, N: full.events.length, total: last.start + last.dur, idx: 0, began: -1, ps: null, flagShown: false, done: false,
     vt: o.mode === 'live' ? 0 : -PRE, wall: performance.now(), paused: o.mode !== 'live', lastPoss: null, anim: null };
   const H = game.teams[0], A = game.teams[1];
+  Presentation.prepare(game.teams,LOGOS,stage==='bowl');
   drawField(H, A);
   $('#log').innerHTML = ''; $('#logCount').textContent = ''; pbpOpen.clear();
   $('#lpSit').textContent = ''; $('#lpTxt').innerHTML = o.mode === 'live' ? '' : 'Press <b>Play</b> to kick off.';
@@ -389,6 +448,7 @@ function frame() {
   if (!P) return;
   if (exportBusy) { P.anim = { b: setTimeout(frame, 250) }; return; }
   const t = vtime();
+  arenaFrame(t);
   if (t < 0) {
     const left = -t, waiting = P.o.mode !== 'live' && P.paused && P.idx === 0;
     if (left > PRE || waiting) pregame(left); else preroll(left);
@@ -438,12 +498,18 @@ function beginEvent(ev) {
   $('#lpSit').textContent = qLabel(ev.qtr) + ' ' + fmt(ev.clockStart) + (ev.preText ? ' · ' + ev.preText : '');
   P.ps = ev.path && ev.path.length > 1 ? pathSegs(ev.path) : null;
   if (L.tag) L.tag.setAttribute('opacity', 0);
+  if(P.ps) {
+    const liveAction = {punt:'Punt formation',fg:'Field goal attempt',kickoff:'Kickoff',
+      pat:/TWO-POINT/.test(ev.text)?'Two-point attempt':'Extra point attempt'};
+    $('#lpTxt').textContent = liveAction[ev.kind] || 'Play in progress';
+  }
   const nm = (ev.text.match(/[A-Z]. [A-Z][A-Za-z'-]+/g) || []);
   const pick = (ev.text.match(/INTERCEPTED by ([A-Z]. [A-Z][A-Za-z'-]+)/) || [])[1];
   const passFail = /incomplete|thrown away|spiked/.test(ev.text);
   P.names = { before: nm[0] || null, after: pick || (passFail ? null : nm[1] || null) };
   P.airIdx = P.ps ? P.ps.segs.findIndex(x => x.b.m === 'air' || x.b.m === 'kick') : -1;
   if (ev.kind === 'kickoff' || ev.kind === 'punt' || ev.kind === 'fg' || ev.kind === 'pat') P.names.before = null;
+  if (/^BLOCKED/.test(ev.banner)) P.names.after = null;
   if (P.ps) setBall(ev.path[0].x, ev.path[0].y, 0, 0);
 }
 function completeNext(fresh) {
@@ -468,8 +534,9 @@ function completeNext(fresh) {
   const tg = post.qtr <= 4 ? (post.qtr - 1) * 900 + (900 - post.clock) : 3600 + (post.qtr - 5) * otLen + (otLen - post.clock);
   P.wp.push({ t: Math.max(tg, P.wp[P.wp.length - 1].t), p: IFL.winProb(game), ev });
   if (fresh) {
+    Broadcast.score(ev);
     if (ev.banner === 'FINAL') playOutro(ev);
-    if (ev.banner) showBanner(ev);
+    else if (ev.banner) showBanner(ev);
     else if (isFirstDown(ev)) showFirstDown(ev);
     const done = game.drives.filter(d => d.result);
     if (done.length > P.drivesSeen) showDrive(done[done.length - 1], ev);
@@ -493,6 +560,7 @@ function pregame(msLeft) {
   const k = $('#ovKick'); if (k && P.o.mode === 'live') k.textContent = 'Kickoff in ' + fmtIn(msLeft);
 }
 function onPlayerDone() {
+  if(P.o.mode!=='live') P.paused=true;
   const me = P, wait = (P.outroUntil || 0) - performance.now();
   if (wait > 0) setTimeout(() => { if (P === me && P.done) setOverlay('final'); }, wait); else setOverlay('final');
   updateButtons();
@@ -510,11 +578,12 @@ function renderBoard(snap) {
   const over = snap.over, inLeague = NET.online && P && (P.o.mode === 'live' || P.o.gid);
   const side = (t, i, el) => {
     el.style.setProperty('--tc', t.colors[0]);
+    el.style.setProperty('--trim', t.colors[1]);
     el.classList.toggle('won', over && snap.score[i] > snap.score[1 - i]);
     el.classList.toggle('lost', over && snap.score[i] < snap.score[1 - i]);
     const rec = inLeague && !g.playoff ? recStr(recordOf(t.id)) : '';
     el.innerHTML = `${crest(t, 54)}
-      <div class="nm"><div class="city">${esc(t.city)}</div><div class="mascot">${esc(t.name)}</div>
+      <div class="nm"><span class="shortName">${esc(t.abbr)}</span><div class="city">${esc(t.city)}</div><div class="mascot">${esc(t.name)}</div>
         ${rec ? `<div class="rec">${rec}</div>` : ''}
         <div class="tos" title="Timeouts">${[0, 1, 2].map(k => `<i class="${k < snap.to[i] ? 'on' : ''}"></i>`).join('')}</div></div>
       <div class="poss ${snap.poss === i && snap.phase === 'play' && !over ? 'on' : ''}" title="Possession"></div>
@@ -539,7 +608,7 @@ function renderBoard(snap) {
 }
 
 // ---------------------------------------------------------------- on-field graphics
-const BIG = ['TOUCHDOWN', 'PICK SIX', 'KICK RETURN TD', 'PUNT RETURN TD', 'FIELD GOAL', 'SAFETY', 'INTERCEPTED', 'FUMBLE', 'MUFFED PUNT', 'BLOCKED', 'BLOCKED PUNT', 'TURNOVER ON DOWNS', 'ONSIDE RECOVERED', 'OVERTIME'];
+const BIG = ['TOUCHDOWN', 'PICK SIX', 'KICK RETURN TD', 'PUNT RETURN TD', 'FIELD GOAL', 'SAFETY', 'INTERCEPTED', 'FUMBLE', 'MUFFED PUNT', 'BLOCKED', 'BLOCKED PUNT', 'TURNOVER ON DOWNS', 'ONSIDE RECOVERED', '2-PT GOOD', 'OVERTIME'];
 const gfxT = {};
 function holdMs(min) {
   const hold = P.tl[P.idx] ? P.tl[P.idx].post : 2000;
@@ -560,10 +629,10 @@ function showBanner(ev) {
     const t = ev.scoring != null ? game.teams[ev.scoring] : (ev.banner === 'OVERTIME' ? null : game.teams[ev.post.poss]);
     const fill = ev.scoring != null && /TOUCHDOWN|TD|PICK SIX|SAFETY/.test(ev.banner);
     const sub = ev.scoring != null ? `${t.full} · ${scoreLine}` : t ? `${t.full} ball` : 'Both teams get the ball';
-    flash('#banner', `${t ? crest(t, 64) : ''}<div><div class="t1">${esc(ev.banner)}</div><div class="t2">${esc(sub)}</div></div>`, holdMs(1400), e => {
+    flash('#banner', `${fill ? Broadcast.sparks(26) : ''}${t ? crest(t, 64) : ''}<div class="playCopy"><div class="t1">${esc(ev.banner)}</div><div class="t2">${esc(sub)}</div></div>${Broadcast.graphic(ev)}`, holdMs(1400), e => {
       e.className = 'g-big' + (fill ? ' fill' : '');
       if (t) { e.style.setProperty('--tc', t.colors[0]); e.style.setProperty('--tc2', t.colors[1]); e.style.setProperty('--ti', ink(t.colors[0])); }
-      else e.style.setProperty('--tc', 'var(--text)');
+      else { e.style.setProperty('--tc','#173460'); e.style.setProperty('--tc2','#80b9ff'); }
     });
     return;
   }
@@ -627,9 +696,9 @@ function setOverlay(kind) {
   P.ov = kind;
   if (!kind) { box.innerHTML = ''; return; }
   const g = game, H = g.teams[0], A = g.teams[1];
-  const inLeague = NET.online && (P.o.mode === 'live' || P.o.gid);
+  const inLeague = NET.online && P.o.mode !== 'exh' && broadcastSeason() === 'Season '+NET.state?.season?.number;
   const rec = t => inLeague ? recStr(recordOf(t.id)) : '';
-  const stage = P.stage || 'reg', S0 = NET.state && NET.state.season;
+  const stage = P.stage || 'reg', S0 = inLeague ? NET.state.season : null;
   let cls = '', hero = '';
   const teamCol = t => `<div class="ot">${crest(t, 64)}<b>${esc(t.name)}</b><span>${esc(t.city)}${rec(t) ? ' · ' + rec(t) : ''}</span></div>`;
   let head, mid, body = '', extra = '';
@@ -645,11 +714,11 @@ function setOverlay(kind) {
       const seedTxt = t => { const x = info.find(i => i.id === t.id); return x ? `#${x.seed} seed · ${x.how}` : ''; };
       if (stage === 'bowl') {
         cls = 'bowl';
-        hero = `<div class="hero">${TROPHY}<b>The IFL Bowl</b><span>Season ${S0 ? S0.number : ''} Championship</span></div>`;
-        const semi = t => { const sg = S0 ? S0.games.find(x => x.playoff && x.gid !== 'P-F' && x.result && (x.home === t.id || x.away === t.id)) : null; if (!sg) return ''; const o = teamById(sg.home === t.id ? sg.away : sg.home), mine = sg.home === t.id ? sg.result.score[0] : sg.result.score[1], th = sg.home === t.id ? sg.result.score[1] : sg.result.score[0]; return `Semifinal: beat ${o.abbr} ${mine}–${th}`; };
+        hero = `<div class="hero">${TROPHY}<b>The IFL Bowl</b><span>${broadcastSeason()} Championship</span></div>`;
+        const semi = t => { const sg = S0 ? S0.games.slice().reverse().find(x => x.playoff && x.gid !== 'P-F' && x.result && (x.home === t.id || x.away === t.id)) : null; if (!sg) return ''; const o = teamById(sg.home === t.id ? sg.away : sg.home), mine = sg.home === t.id ? sg.result.score[0] : sg.result.score[1], th = sg.home === t.id ? sg.result.score[1] : sg.result.score[0]; return `${gameLabel(sg)} · beat ${o.abbr} ${mine}–${th}`; };
         extra = `<div class="path">${[A, H].map(t => `<div><b>${esc(t.full)}</b>${seedTxt(t)}<br>${rec(t) ? 'Regular season ' + rec(t) + '<br>' : ''}${semi(t)}</div>`).join('')}</div>` + extra;
       } else {
-        hero = `<div class="hero"><b style="font-size:22px">IFL Playoffs</b><span>Semifinal · winner goes to the IFL Bowl</span></div>`;
+        hero = `<div class="hero">${LeagueView.mark(LeagueView.gameCode(P.o.gid),44)}<b style="font-size:22px">IFL Playoffs</b><span>${IFL.roundName(P.o.gid)} · winner goes to the ${IFL.destination(P.o.gid)}</span></div>`;
         extra = `<div class="path">${[A, H].map(t => `<div><b>${esc(t.full)}</b>${seedTxt(t)}${rec(t) ? ' · ' + rec(t) : ''}</div>`).join('')}</div>` + extra;
       }
     }
@@ -663,38 +732,41 @@ function setOverlay(kind) {
     if (fin && stage === 'bowl' && g.score[0] !== g.score[1]) {
       const ch = g.teams[g.score[0] > g.score[1] ? 0 : 1];
       cls = 'champ';
-      hero = `<div class="hero">${TROPHY}<b>${esc(ch.full)}</b><span>Season ${S0 ? S0.number : ''} IFL Bowl Champions</span></div>`;
+      hero = `<div class="hero">${TROPHY}<b>${esc(ch.full)}</b><span>${broadcastSeason()} IFL Bowl Champions</span></div>`;
       if (!P.confettiDone) { P.confettiDone = true; confetti([ch.colors[0], ch.colors[1], '#f3d27a', '#ffffff']); }
     }
   }
   box.innerHTML = `<div class="overlay" title="${kind === 'pre' ? '' : 'Click to close'}"><div class="ocard ${cls} k-${kind}"><div class="oh">${head}</div>${hero}<div class="om">${teamCol(A)}${mid}${teamCol(H)}</div>${extra}<div class="ob">${body}</div>${kind === 'pre' ? '' : '<div class="muted" style="text-align:center;font-size:11px;padding:0 0 10px">Click anywhere to close</div>'}</div></div>`;
   if (kind !== 'pre') box.firstChild.onclick = () => { box.innerHTML = ''; P.ov = null; };
+  if (kind==='final' && cls==='champ' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const replay=document.createElement('button');
+    replay.className='btn replayCrown';
+    replay.textContent='Replay celebration';
+    replay.onclick=e=>{
+      e.stopPropagation();
+      playOutro({post:{score:game.score}});
+    };
+    box.querySelector('.hero').append(replay);
+  }
   fitOverlay();
 }
 
 // ---------------------------------------------------------------- playoffs / IFL Bowl presentation
 const TROPHY = '<svg class="trophy" viewBox="0 0 40 48" aria-hidden="true"><path d="M11 3h18v10c0 7-4 12-9 12s-9-5-9-12z" fill="#f3d27a" stroke="#8a6416" stroke-width="1.5"/><path d="M11 6H4c0 7 3 10 8 11M29 6h7c0 7-3 10-8 11" fill="none" stroke="#c99a2e" stroke-width="2.5"/><rect x="17" y="25" width="6" height="8" fill="#c99a2e"/><path d="M11 33h18l2 7H9z" fill="#c99a2e" stroke="#8a6416" stroke-width="1.2"/><rect x="7" y="40" width="26" height="5" rx="1" fill="#5a420e"/><path d="M16 9l2 4 4 .5-3 3 .8 4-3.8-2-3.8 2 .8-4-3-3 4-.5z" fill="#fff8e1" opacity=".9"/></svg>';
-function bracketHTML(S) {
-  if (!S || !S.playoffs) return '';
-  const g3 = S.games.filter(g => g.playoff), seed = id => { const x = (S.playoffs.info || []).find(i => i.id === id); return x ? x.seed : ''; };
-  const n = serverNow();
-  const cell = (g, lab) => {
-    if (!g) return `<div class="m"><span class="lab">${lab}</span><span class="l">TBD</span><span></span></div>`;
-    const aired = g.result && g.airStart + g.dur <= n, A = teamById(g.away), H = teamById(g.home);
-    const line = (t, sc, w) => `<span class="${aired ? (w ? 'w' : 'l') : 'w'}">(${seed(t.id)}) ${t.abbr}</span><span class="${aired ? (w ? 'w' : 'l') : 'w'}">${aired ? sc : ''}</span>`;
-    return `<div class="m"><span class="lab">${lab}</span>${line(A, aired && g.result.score[1], aired && g.result.score[1] > g.result.score[0])}${line(H, aired && g.result.score[0], aired && g.result.score[0] > g.result.score[1])}</div>`;
-  };
-  return `<div class="bracket">${cell(g3.find(g => g.gid === 'P-SF1'), 'Semifinal')}${cell(g3.find(g => g.gid === 'P-SF2'), 'Semifinal')}${cell(g3.find(g => g.gid === 'P-F'), 'IFL Bowl')}</div>`;
-}
+const { bracketHTML, bracketBig, standingsHTML, clinchMarks } =
+  createStandingsView({ crest, sw, esc, teamById, serverNow, fmtWhen, TROPHY });
+const renderMap = createMapView({ $, T, SVGNS, setA, sw, esc });
 function renderStage() {
   const box = $('#stageBar'), hd = document.querySelector('.gamehd');
   const st = P ? P.stage : 'reg', S = NET.state && NET.state.season;
+  const code = LeagueView.gameCode(P?.o.gid);
   hd.style.borderTop = st === 'bowl' ? '4px solid var(--gold)' : st === 'semi' ? '4px solid var(--text)' : '';
   if (!P || st === 'reg') { box.innerHTML = ''; return; }
-  const num = S ? S.number : '';
+  const season = broadcastSeason();
+  const bracket = season === 'Season '+S?.number ? bracketHTML(S) : '';
   box.innerHTML = st === 'bowl'
-    ? `<div class="stagebar bowl">${TROPHY}<div class="ttl"><small>Season ${num} Championship${P.o.venue ? ' · ' + esc(venueText(P.o.venue, teamById(P.o.home)).replace(' · neutral site', '')) : ''}</small>The IFL Bowl</div>${bracketHTML(S)}</div>`
-    : `<div class="stagebar"><div class="ttl"><small>Season ${num} · Win and you're in the IFL Bowl</small>IFL Playoffs · Semifinal</div>${bracketHTML(S)}</div>`;
+    ? `<div class="stagebar bowl">${TROPHY}<div class="ttl"><small>${season} Championship${P.o.venue ? ' · ' + esc(venueText(P.o.venue, teamById(P.o.home)).replace(' · neutral site', '')) : ''}</small>The IFL Bowl</div>${bracket}</div>`
+    : `<div class="stagebar ${code}">${LeagueView.mark(code,46)}<div class="ttl"><small>${season} · Next up for the winner · ${IFL.destination(P.o.gid)}</small>${IFL.roundName(P.o.gid)}</div>${bracket}</div>`;
 }
 // site-wide banner while the playoffs or the IFL Bowl are on (or about to start)
 function renderEvBanner() {
@@ -706,7 +778,9 @@ function renderEvBanner() {
   const watching = view === 'game' && P && P.o.mode === 'live' && g && P.o.gid === g.gid;
   if (!g || watching) { bar.classList.add('hide'); return; }
   const A = teamById(g.away), H = teamById(g.home), on = g.airStart <= n, bowl = g.gid === 'P-F';
-  const h = `${bowl ? TROPHY : ''}<b>${bowl ? 'The IFL Bowl' : 'IFL Playoffs'}</b><span>${A.full} vs ${H.full}</span><span style="opacity:.8">${on ? '· Live now' : '· Kickoff in ' + fmtIn(g.airStart - n)}</span><button class="btn" id="evWatch">${on ? 'Watch live' : 'Go to game'}</button>`;
+  const code = LeagueView.gameCode(g.gid);
+  bar.dataset.conf = code;
+  const h = `${bowl ? TROPHY : LeagueView.mark(code,32)}<b>${bowl ? 'The IFL Bowl' : code ? IFL.roundName(g.gid) : 'IFL Playoffs'}</b><span>${A.full} vs ${H.full}</span><span style="opacity:.8">${on ? '· Live now' : '· Kickoff in ' + fmtIn(g.airStart - n)}</span><button class="btn" id="evWatch">${on ? 'Watch live' : 'Go to game'}</button>`;
   bar.classList.remove('hide');
   if (box._last === h) return;
   box._last = h; box.innerHTML = h;
@@ -850,41 +924,22 @@ function kickoffFlash() {
   clearTimeout(c._t); c._t = setTimeout(() => { c.className = 'cdown'; c.innerHTML = ''; }, 1100);
 }
 
-// ---------------------------------------------------------------- winning animation (final whistle)
-function playOutro(ev) {
-  if (!P || !game || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const box = $('#intro'), sc = ev.post.score, tie = sc[0] === sc[1];
-  const wi = tie ? 0 : (sc[0] > sc[1] ? 0 : 1), W = game.teams[wi], Lt = game.teams[1 - wi];
-  const big = t => LOGOS[t.id] ? `<img src="${LOGOS[t.id]}" alt="">` : `<span class="ib" style="background:${t.colors[1]};color:${ink(t.colors[1])}">${t.abbr}</span>`;
-  const bowl = P.stage === 'bowl' && !tie, S0 = NET.state && NET.state.season;
-  const word = tie ? 'Final' : bowl ? 'Champions' : 'Win';
-  const lab = tie ? 'Final · Tie game' : bowl ? `Season ${S0 ? S0.number : ''} IFL Bowl Champions` : P.stage === 'semi' ? 'Advances to the IFL Bowl' : (P.o.mode === 'exh' ? 'Exhibition' : (P.o.label || '').split(' · ').slice(0, 2).join(' · ') || 'Final');
-  box.innerHTML = `<div class="pa" style="--c:${W.colors[0]};--i:${ink(W.colors[0])}"><div class="ic">${big(W)}<div><small>${esc(W.city)}</small><b>${esc(W.name)}</b><em class="${bowl ? 'gold' : ''}">${word}</em></div></div></div>
-    <div class="pb" style="--c:${Lt.colors[0]};--i:${ink(Lt.colors[0])}"><div class="ic">${big(Lt)}<div><small>${esc(Lt.city)}</small><b>${esc(Lt.name)}</b></div></div></div>
-    <svg class="seam" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line x1="72" y1="0" x2="48" y2="100" pathLength="100" vector-effect="non-scaling-stroke"/></svg>
-    <div class="fsc${bowl ? ' gold' : ''}"><b>${Math.max(sc[0], sc[1])}–${Math.min(sc[0], sc[1])}</b><small>${game.qtr >= 5 ? 'Final / OT' : 'Final'}</small></div>
-    <div class="ilab${bowl ? ' gold' : ''}">${esc(lab)}</div>`;
-  const dur = 4400 / (P.o.mode === 'live' ? 1 : Math.min(localSpeed, 2));
-  box.className = 'intro win' + (tie ? ' tie' : '') + ' play';
-  box.style.setProperty('--d', dur + 'ms');
-  P.outroUntil = performance.now() + dur;
-  if (bowl && !P.confettiDone) { P.confettiDone = true; confetti([W.colors[0], W.colors[1], '#f3d27a', '#ffffff']); }
-  clearTimeout(box._t); box._t = setTimeout(() => { box.className = 'intro'; box.innerHTML = ''; }, dur + 50);
+// Broadcast graphics use the game being watched, including archived Bowl replays.
+function broadcastSeason() {
+  return /^Season \d+/.exec(P.o.label || '')?.[0] || (P.o.mode === 'exh' ? 'Exhibition' : NET.state?.season ? 'Season '+NET.state.season.number : '');
 }
-
-// ---------------------------------------------------------------- matchup intro (diagonal team-vs-team sweep)
+function presentationData(score) {
+  return {teams:game.teams,stage:P.stage,gid:P.o.gid,score,ot:game.qtr>=5,
+    caption:P.o.mode==='exh'?'Exhibition':(P.o.label||'').split(' · ').slice(0,2).join(' · '),
+    season:broadcastSeason(),venue:venueText(P.o.venue,game.teams[0],true)};
+}
+function playOutro(ev) {
+  const sc=ev.post.score, bowl=P.stage==='bowl' && sc[0]!==sc[1];
+  const duration=bowl?8000:4600/(P.o.mode==='live'?1:Math.min(localSpeed,2));
+  P.outroUntil=performance.now()+Presentation.play(presentationData(sc),duration);
+}
 function playIntro(ms) {
-  if (!P || !game || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const box = $('#intro'), A = game.teams[1], H = game.teams[0];
-  const big = t => LOGOS[t.id] ? `<img src="${LOGOS[t.id]}" alt="">` : `<span class="ib" style="background:${t.colors[1]};color:${ink(t.colors[1])}">${t.abbr}</span>`;
-  const lab = P.stage === 'bowl' ? 'The IFL Bowl' : P.stage === 'semi' ? 'IFL Playoffs · Semifinal' : (P.o.mode === 'exh' ? 'Exhibition' : (P.o.label || '').split(' · ').slice(0, 2).join(' · '));
-  box.innerHTML = `<div class="pa" style="--c:${A.colors[0]};--i:${ink(A.colors[0])};--c2:${A.colors[1]}"><div class="ic">${big(A)}<div><small>${esc(A.city)}</small><b>${esc(A.name)}</b></div></div></div>
-    <div class="pb" style="--c:${H.colors[0]};--i:${ink(H.colors[0])};--c2:${H.colors[1]}"><div class="ic">${big(H)}<div><small>${esc(H.city)}</small><b>${esc(H.name)}</b></div></div></div>
-    <svg class="seam" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line x1="64" y1="0" x2="40" y2="100" pathLength="100" vector-effect="non-scaling-stroke"/></svg><div class="vs${P.stage === 'bowl' ? ' gold' : ''}">VS</div>${lab ? `<div class="ilab${P.stage === 'bowl' ? ' gold' : ''}">${esc(lab)}</div>` : ''}`;
-  box.className = 'intro play';
-  const dur = Math.max(900, ms || PRE_INTRO);
-  box.style.setProperty('--d', dur + 'ms');
-  clearTimeout(box._t); box._t = setTimeout(() => { box.className = 'intro'; box.innerHTML = ''; }, dur + 50);
+  Presentation.play(presentationData(null),Math.max(900,ms||PRE_INTRO));
 }
 
 // scale the pregame / halftime / final card so it always fits inside the field (no scrollbars)
@@ -1000,7 +1055,8 @@ const Sound = (() => {
     if (ctx.state === 'suspended') ctx.resume();
     const big = /TOUCHDOWN|PICK SIX|RETURN TD/.test(ev.banner || '');
     const gain = ev.post && ev.pre && ev.pre.poss === ev.post.poss ? ev.post.ball - ev.pre.ball : 0;
-    if (big) roar(1, 4.5);
+    if (ev.banner === 'FINAL') roar(1, P.stage==='bowl'?7:3);
+    else if (big) roar(1, 4.5);
     else if (ev.tags.includes('TO') || ev.banner === 'SAFETY' || ev.banner === 'FIELD GOAL') roar(0.7, 3);
     else if (gain >= 20 || ev.tags.includes('2PT')) roar(0.5, 2.4);
     if (ev.tags.includes('FLAG') || ev.tags.includes('TIMEOUT') || ev.kind === 'period' || /incomplete|ran ob|out of bounds/.test(ev.text) || ev.scoring != null) whistle();
@@ -1050,7 +1106,7 @@ $('#btnTheme').onclick = () => {
   store.set('ifl-theme', next); applyTheme(next);
 };
 applyTheme(store.get('ifl-theme') || 'dark');
-$('#brandHome').onclick = e => { e.preventDefault(); followLive = true; showView('game'); syncLive(true); };
+$('#brandHome').onclick = e => { e.preventDefault(); showView(NET.online ? 'home' : 'game'); };
 
 function chipHTML(ev) {
   const order = ['TD', 'FG', 'SAFETY', '2PT', 'TO', 'DOWNS', 'MISS', 'FLAG', 'INJ', 'TIMEOUT', 'ONSIDE'];
@@ -1078,7 +1134,7 @@ function renderBar() {
     h += `<span class="pill replay">${P.o.mode === 'exh' ? 'Exhibition' : 'Replay'}</span><span class="lbl2">${esc(P.o.label || '')}</span>`;
     h += `<span class="spacer"></span>`;
     if (lg) h += `<span class="pill live">Live</span><span>${esc(teamById(lg.away).abbr)} @ ${esc(teamById(lg.home).abbr)}</span>`;
-    h += `<button class="btn primary" id="btnBackLive">${lg ? 'Watch live' : 'Back to broadcast'}</button>`;
+    if(lg||ng||lastFinished()) h += `<button class="btn primary" id="btnBackLive">${lg ? 'Watch live' : 'Back to broadcast'}</button>`;
   }
   if (!P || P.o.mode === 'live') {
     if (st.settings.paused) h += `<span class="spacer"></span><span class="muted">Broadcast schedule is paused by the admin.</span>`;
@@ -1141,7 +1197,7 @@ function syncLive(force) {
   if (!target) return;
   if (!force && P && P.o.mode === 'live' && P.o.gid === target.gid && P.o.airStart === target.airStart) return;
   const sn = NET.state.season.number;
-  loadPlayer({ mode: 'live', gid: target.gid, home: target.home, away: target.away, seed: target.seed, playoff: target.playoff, airStart: target.airStart, out: target.out, venue: target.venue, rosters: NET.state.season.rosters,
+  loadPlayer({ mode: 'live', gid: target.gid, home: target.home, away: target.away, seed: target.seed, simVersion:target.simVersion, playoff: target.playoff, airStart: target.airStart, out: target.out, venue: target.venue, rosters: NET.state.season.rosters,
     label: `Season ${sn} · ${gameLabel(target)} · ${teamById(target.away).abbr} @ ${teamById(target.home).abbr}` });
 }
 
@@ -1149,7 +1205,10 @@ function syncLive(force) {
 function updateButtons() {
   const local = P && P.o.mode !== 'live';
   const over = !P || P.done;
-  $('#btnPlay').textContent = P && !P.paused && !over ? '⏸ Pause' : '▶ Play';
+  const playing=!!(P && !P.paused && !over), play=$('#btnPlay');
+  play.setAttribute('aria-label', playing?'Pause':'Play');
+  play.title=play.getAttribute('aria-label')+' (Space)';
+  play.querySelector('path').setAttribute('d',playing?'M6 4h4v16H6zM14 4h4v16h-4z':'M7 4v16l13-8z');
   $('#btnPlay').disabled = !local || over; $('#btnStep').disabled = !local || over; $('#btnSimEnd').disabled = !local || over;
   $('#btnPrev').disabled = !local || P.idx === 0; $('#btnVideo').disabled = !local;
   if (over) $('#eta').textContent = '';
@@ -1177,6 +1236,7 @@ const Scrub = (() => {
     const ev = n ? P.full.events[n - 1] : null, st = ev ? ev.post : P.full.events[0].pre, H = P.full.teams[0], A = P.full.teams[1];
     const when = !ev ? 'Kickoff' : st.over ? 'Final' + (st.qtr >= 5 ? '/OT' : '') : `${st.qtr <= 4 ? qLabel(st.qtr) : 'OT'} ${fmt(st.clock)}`;
     const next = P.full.events[n];
+    if(!hovering&&!dragging)return `<span>Play <b>${n}</b> / ${P.N}</span>`;
     return `<span><b>${when}</b>${next && next.preText ? ' · ' + esc(next.preText) : ''}</span><span>${A.abbr} <b>${st.score[1]}</b> – <b>${st.score[0]}</b> ${H.abbr} · play ${n} of ${P.N}</span>`;
   }
   const setPos = n => { input.value = n; input.style.setProperty('--pct', (P.N ? n / P.N * 100 : 0) + '%'); };
@@ -1188,7 +1248,7 @@ const Scrub = (() => {
     const paused = P.paused, mid = P.began === P.idx && P.idx < P.N; // a play is part-way through its animation
     if (n < P.idx || (n === P.idx && mid)) loadPlayer(P.o, P); // back: start again from kickoff with the same game
     P.introDone = true; P.kicked = true; P.seeking = true;
-    const ib = $('#intro'); clearTimeout(ib._t); ib.className = 'intro'; ib.innerHTML = '';
+    Presentation.stop(); P.outroUntil=0;
     clearCountdown(); ['#banner', '#gLow', '#gFd'].forEach(id => $(id).classList.remove('show'));
     if (P.ov) setOverlay(null);
     while (P.idx < n) completeNext(false);
@@ -1239,7 +1299,7 @@ $('#btnSimEnd').onclick = () => {
   const last = P.tl[P.N - 1];
   P.vt = Math.max(P.vt, last.start + last.pre + last.act);
   P.introDone = true; P.kicked = true;
-  const ib = $('#intro'); clearTimeout(ib._t); ib.className = 'intro'; ib.innerHTML = '';
+  Presentation.stop(); P.outroUntil=0;
   clearCountdown();
   if (P.ov === 'pre') setOverlay(null);
   P.paused = false; updateButtons();
@@ -1249,7 +1309,8 @@ document.querySelectorAll('#speed button').forEach(b => {
   b.onclick = () => { if (P) vtime(); localSpeed = +b.dataset.s; document.querySelectorAll('#speed button').forEach(x => x.classList.toggle('on', x === b)); store.set('ifl-speed2', localSpeed); };
 });
 document.addEventListener('keydown', e => {
-  if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (view!=='game'||$('#exh').open||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.code === 'Space' && e.target.closest('button')) return;
   if (e.code === 'Space' && P && P.o.mode !== 'live') { e.preventDefault(); $('#btnPlay').click(); }
   if (e.code === 'ArrowRight') $('#btnStep').click();
   if (e.code === 'ArrowLeft' && view === 'game') $('#btnPrev').click();
@@ -1266,7 +1327,7 @@ const VideoUI = (() => {
   const say = (text, kind) => { const m = byId('vMsg'); m.className = 'msg' + (kind ? ' ' + kind : ''); m.innerHTML = text || ''; };
   function jobFromPlayer() {
     const o = P.o, sn = (/^Season (\d+)/.exec(o.label || '') || [])[1];
-    return { gid: o.gid, home: o.home, away: o.away, seed: o.seed, playoff: !!o.playoff, out: o.out || [], venue: o.venue, rosters: o.rosters || curRosters(), stage: P.stage, logos: LOGOS,
+    return { gid: o.gid, home: o.home, away: o.away, seed: o.seed, simVersion:o.simVersion, playoff: !!o.playoff, out: o.out || [], venue: o.venue, rosters: o.rosters || curRosters(), stage: P.stage, logos: LOGOS, conferenceLogo: LeagueView.logoSrc(LeagueView.gameCode(o.gid)),
       caption: o.mode === 'exh' ? 'Exhibition' : (o.label || '').split(' · ').slice(0, 2).join(' · '), seasonLabel: sn ? 'Season ' + sn : '', season: o.mode === 'exh' || !o.gid || !sn ? null : +sn };
   }
   function fileName(preset) {
@@ -1368,7 +1429,7 @@ $('#btnVideo').onclick = () => VideoUI.open();
 function watchLocal(g, mode, label, rosters) {
   followLive = false;
   showView('game');
-  loadPlayer({ mode, gid: g.gid, home: g.home, away: g.away, seed: g.seed, playoff: !!g.playoff, out: g.out || [], venue: g.venue || undefined, rosters: rosters || curRosters(), label });
+  loadPlayer({ mode, gid: g.gid, home: g.home, away: g.away, seed: g.seed, simVersion:g.simVersion, playoff: !!g.playoff, out: g.out || [], venue: g.venue || undefined, rosters: rosters || curRosters(), label });
   P.paused = false; P.wall = performance.now(); updateButtons();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -1376,12 +1437,37 @@ function watchLocal(g, mode, label, rosters) {
 // exhibition
 const selH = $('#selHome'), selA = $('#selAway');
 T.forEach(t => { selH.append(el('option', { value: t.id }, esc(t.full))); selA.append(el('option', { value: t.id }, esc(t.full))); });
-selH.value = 'GHB'; selA.value = 'PAR';
+selH.value = 'KYL'; selA.value = 'ARG';
+$('#newMatch').onclick = () => $('#exh').showModal();
+$('#exh').onclick = e => {
+  if(e.target!==e.currentTarget)return;
+  const r=e.target.getBoundingClientRect();
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close();
+};
+async function showcase() {
+  selH.value = 'KYL'; selA.value = 'ARG';
+  $('#seed').value = '2';
+  if (!$('#view3').disabled) await changeView(true);
+  $('#btnNew').click();
+  if (P.paused) $('#btnPlay').click();
+  $('#board').scrollIntoView({block:'start',behavior:'instant'});
+}
+$('#showcase').onclick = () => showcase();
+if (store.get('ifl-spatial') !== '2d') changeView(true);
+$('#bowlFinish').onclick = () => {
+  if (selH.value===selA.value) { alert('Pick two different teams.'); return; }
+  $('#exh').close();
+  watchLocal({home:selH.value,away:selA.value,seed:$('#seed').value.trim()||'2',
+    gid:'P-F',playoff:true,simVersion:IFL.seasonSimulation()},'exh','Exhibition · IFL Bowl');
+  $('#btnSimEnd').click();
+  $('#board').scrollIntoView({block:'start',behavior:'instant'});
+};
 $('#btnNew').onclick = () => {
   if (selH.value === selA.value) { alert('Pick two different teams.'); return; }
+  $('#exh').close();
   const seed = $('#seed').value.trim() || String(Math.floor(Math.random() * 1e9));
   $('#seed').value = seed;
-  watchLocal({ home: selH.value, away: selA.value, seed }, 'exh', `${teamById(selA.value).abbr} @ ${teamById(selH.value).abbr} · seed ${seed}`);
+  watchLocal({ home: selH.value, away: selA.value, seed, simVersion:IFL.seasonSimulation() }, 'exh', `${teamById(selA.value).abbr} @ ${teamById(selH.value).abbr} · seed ${seed}`);
 };
 
 // ---------------------------------------------------------------- gamecast tabs
@@ -1389,7 +1475,10 @@ let gcTab = 'cast', boxSide = 1, pbpOpenAll = false;
 const pbpOpen = new Set();
 document.querySelectorAll('#gcTabs button').forEach(b => b.onclick = () => {
   gcTab = b.dataset.g;
-  document.querySelectorAll('#gcTabs button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('#gcTabs button').forEach(x => {
+    x.classList.toggle('on', x === b);
+    x.setAttribute('aria-pressed',String(x===b));
+  });
   for (const k of ['cast', 'box', 'pbp', 'stats']) $('#gc-' + k).classList.toggle('hide', k !== gcTab);
   renderBox();
   if (gcTab === 'cast') renderWP();
@@ -1453,17 +1542,33 @@ function renderScoring() {
   }).join('') : '<p class="muted" style="padding:2px 14px 12px;margin:0">No scoring yet.</p>';
 }
 function renderDriveBar() {
-  const bar = $('#driveBar'), g = game;
-  const d = g.drive && !g.over ? driveObj(g.drives.length) : null;
-  if (!d) {
-    const last = g.drives.filter(x => x.result).slice(-1)[0];
-    bar.innerHTML = last ? `<span class="lbl3">Last drive</span>${crest(g.teams[last.team], 22)}<span>${g.teams[last.team].abbr} · ${last.plays} plays, ${last.yds} yds, ${fmt(last.top)} · <b>${esc(last.result)}</b></span>` : `<span class="lbl3">Drive</span><span class="muted">Waiting for kickoff</span>`;
-    return;
-  }
-  const t = g.teams[d.team], startY = d.start, nowY = g.ball;
-  const lo = Math.min(startY, nowY), hi = Math.max(startY, nowY);
-  bar.innerHTML = `<span class="lbl3">Current drive</span>${crest(t, 22)}<span>${t.abbr} · ${d.plays} play${d.plays === 1 ? '' : 's'}, ${d.yds} yds, ${fmt(d.top)}</span>
-    <div class="track" title="Drive progress toward the end zone"><i style="left:${lo}%;width:${Math.max(1.5, hi - lo)}%;background:${t.colors[0]}"></i><i style="left:calc(${nowY}% - 2px);width:4px;background:var(--text)"></i></div>`;
+  const g=game, current=g.drive&&!g.over;
+  const d=current?driveObj(g.drives.length):g.drives.findLast(x=>x.result);
+  const team=d?g.teams[d.team]:null;
+  const start=d?.start??0;
+  const end=d?Math.max(0,Math.min(100,current?g.ball:start+d.yds)):0;
+  const gain=end>=start;
+  const flip=team&&!g.attackRight(d.team);
+  const title=current?'Current drive':d?'Last drive':'Kickoff';
+  const ticks=Array.from({length:9},(_,i)=>`<text x="${(i+1)*30}" y="15">${Math.min(i+1,9-i)*10}</text>`).join('');
+  const down=current&&g.ball+g.togo<100?g.ball+g.togo:null;
+  $('#driveBar').innerHTML=`<div class="driveTitle"><h3>${title}</h3>
+    ${team?crest(team,24)+team.abbr:''}<span>${esc(d?.result||'')}</span></div>
+    ${d?`<div class="driveFacts"><span><b>${d.plays}</b> Play${d.plays===1?'':'s'}</span><span><b>${d.yds}</b> Yards</span><span><b>${fmt(d.top||0)}</b> Time</span></div>`:''}
+    <svg class="driveMap" viewBox="0 0 300 58" role="img" aria-label="${d?'Drive from '+esc(d.startSpot)+' for '+d.yds+' yards':'Waiting for kickoff'}">
+      <defs><pattern id="yardLines" width="30" height="58" patternUnits="userSpaceOnUse">
+        <path d="M0 0V58M15 0v5m0 48v5" stroke="currentColor" opacity=".24"/>
+        <path d="M3 47h26" stroke="currentColor" opacity=".45" stroke-dasharray="1 2"/>
+      </pattern></defs>
+      <rect width="300" height="58" fill="url(#yardLines)"/>${ticks}
+      <g transform="${flip?'translate(300 0) scale(-1 1)':''}">
+      ${down!=null?`<path d="M${down*3} 0v58" stroke="#f8be3e" stroke-width="2"/>`:''}
+      ${d?`<g stroke="${gain?'var(--run)':'#ff775c'}" fill="none" stroke-width="4" stroke-linecap="round">
+        <path d="M${start*3} 32H${end*3}"/>
+        ${Math.abs(end-start)>3?`<path d="M${end*3+(gain?-6:6)} 26l${gain?6:-6} 6 ${gain?-6:6} 6"/>`:''}
+        <circle cx="${start*3}" cy="32" r="3" fill="var(--surface)"/></g>`:'<text x="150" y="36" class="waitKick">Waiting for kickoff</text>'}
+      </g>
+    </svg>`;
 }
 function renderPBP() {
   const g = game, box = $('#log'), seekable = !!(P && P.o.mode !== 'live');
@@ -1510,8 +1615,39 @@ function renderTeamStats() {
       <div class="bars"><div><i style="width:${100 * Math.abs(av) / tot}%;background:${A.colors[0]}"></i></div><div><i style="width:${100 * Math.abs(hv) / tot}%;background:${H.colors[0]}"></i></div></div></div>`;
   }).join('');
 }
+// Use only the incremental game, never the precomputed schedule of future plays.
+function renderSnapReview(){
+  const view=$('#snapReview');
+  view.hidden=game.simVersion<2;
+  if(view.hidden)return;
+  const ev=game.events.findLast(e=>e.matchup);
+  const title='<span class="engineMark">Gamecast 2.0</span>';
+  if(!ev){
+    view.innerHTML=`<header>${title} Offensive schemes</header><div class="schemes">${[1,0].map(i=>{
+      const t=game.teams[i];
+      return `<div>${crest(t,32)}<div><b>${esc(t.abbr)}</b><span>${esc(game.staff[i].name)}</span></div></div>`;
+    }).join('')}</div>`;
+    return;
+  }
+  const m=ev.matchup,o=ev.pre.poss;
+  const label=m.type==='run'?'Run · '+m.lane:ev.kind==='sack'?'Sack':ev.kind==='run'?'Scramble':
+    m.target?({med:'Intermediate',short:'Short',deep:'Deep',hail:'Hail Mary'}[m.depth]+' pass'):'Throwaway';
+  const player=(i,id)=>{
+    const t=game.teams[i],p=t.players.find(x=>x.id===id);
+    return `<div class="snapPlayer">${crest(t,34)}<div><b>${esc(p?.short||'Practice squad')}</b>
+      <small>${esc(t.abbr)}${p?' · '+esc(p.pos)+' #'+p.num:''} · ${i===o?'Offense':'Defense'}</small></div></div>`;
+  };
+  const pressure=m.pressure>.58?'Heavy pressure':m.pressure>.27?'Under pressure':'Clean pocket';
+  const detail=m.type==='run'?(m.broken?'Broken tackle':m.space>1?'Open lane':m.space<0?'Lane closed':'Contested lane'):
+    m.target?Math.max(0,m.space).toFixed(1)+' yd separation':pressure;
+  view.innerHTML=`<header>${title}<b>Last matchup</b><time>${qLabel(ev.qtr)} · ${fmt(ev.snapClock)}</time></header>
+    <div class="snapDuel">${player(o,m.attacker)}
+      <div class="snapRead"><b>${esc(label)}</b><small>${detail} · ${m.blitz?'Blitz':m.type==='run'?'Base defense':m.target?pressure:'Four-man rush'}</small></div>
+      ${player(1-o,m.defender)}</div>`;
+}
 function renderBox() {
   if (!game) return;
+  renderSnapReview();
   renderLeadersBox();
   $('#lineScore').innerHTML = linescore();
   renderDriveBar();
@@ -1550,49 +1686,9 @@ function statTables(ps, players, c, defN) {
 }
 
 // ---------------------------------------------------------------- SEASON
-let selWeek = null;
+let standingsFilter = 'All';
+let selWeek = null, lastSeason = null;
 function offlineNote(where) { return `<div class="card notice">League mode needs the server. Start it with <code>node server.js</code> and open the address it prints. ${where || ''}</div>`; }
-function standingsTable(rows, cutoff, seedOf, showDiv, clin) {
-  return `<tr><th>#</th><th style="text-align:left">Team</th><th>W</th><th>L</th><th>T</th><th>PCT</th>${showDiv ? '<th>DIV</th>' : ''}<th>PF</th><th>PA</th><th>DIFF</th><th class="o">HOME</th><th class="o">AWAY</th><th class="o">STRK</th></tr>` +
-    rows.map((r, i) => {
-      const t = teamById(r.id), d = r.pf - r.pa, sd = seedOf ? seedOf[r.id] : null;
-      return `<tr style="${cutoff && i === cutoff - 1 ? 'border-bottom:2px solid var(--text)' : ''}"><td>${i + 1}</td><td class="l"><span class="tcell">${crest(t, 24)} ${esc(t.full)}${clin && clin[r.id] ? `<span class="clin ${clin[r.id]}">${clin[r.id] === 'e' ? '-e' : '-' + clin[r.id]}</span>` : ''}${sd ? `<span class="seedb" title="Playoff seed">${sd}</span>` : ''}</span></td><td>${r.w}</td><td>${r.l}</td><td>${r.t}</td><td>${r.pct.toFixed(3).replace(/^0/, '')}</td>${showDiv ? `<td>${r.dw}-${r.dl}${r.dt ? '-' + r.dt : ''}</td>` : ''}<td>${r.pf}</td><td>${r.pa}</td><td style="color:${d > 0 ? 'var(--good)' : d < 0 ? 'var(--bad)' : 'inherit'}">${d > 0 ? '+' : ''}${d}</td><td class="o">${r.hw}-${r.hl}</td><td class="o">${r.aw}-${r.al}</td><td class="o">${r.strk}</td></tr>`;
-    }).join('');
-}
-// Division tables + playoff picture. seeds: the final seeds ({id, seed, how}) once set, otherwise the current projection is shown.
-function standingsHTML(games, divisional, seeds) {
-  const reg = games.filter(g => !g.playoff);
-  if (!divisional) return `<div class="tblscroll"><table class="t">${standingsTable(IFL.standings(reg), 4)}</table></div>`;
-  const pic = seeds || (reg.some(g => g.result) ? IFL.playoffSeeds(reg) : null);
-  const seedOf = {}; if (pic) pic.forEach(x => seedOf[x.id] = x.seed);
-  const clin = seeds ? null : clinchMarks(reg);
-  let h = IFL.divisionStandings(reg).map(d => `<div class="sect">${d.name}</div><div class="tblscroll"><table class="t">${standingsTable(d.rows, 0, seedOf, true, clin)}</table></div>`).join('');
-  if (clin && Object.keys(clin).length) h += '<div class="legend">z = clinched top seed · y = clinched division · x = clinched playoff spot · e = eliminated</div>';
-  if (pic) h += `<div class="sect">${seeds ? 'Playoff seeds' : 'Playoff picture (if the season ended today)'}</div><div class="pic">${pic.map(x => { const t = teamById(x.id); return `<span class="s">${x.seed}</span><span>${sw(t)} ${esc(t.full)}</span><span class="muted">${x.how}</span>`; }).join('')}</div>`;
-  return h;
-}
-// Conservative clinch / elimination marks (ties count against the team, so a mark is never wrong).
-function clinchMarks(reg) {
-  if (!reg.some(g => g.result) || reg.every(g => g.result)) return null;
-  const st = IFL.standings(reg), left = {};
-  for (const g of reg) if (!g.result) { left[g.home] = (left[g.home] || 0) + 1; left[g.away] = (left[g.away] || 0) + 1; }
-  const maxW = r => r.w + (left[r.id] || 0); // ties never add wins
-  const wildCards = Math.max(0, IFL.PLAYOFF_TEAMS - IFL.divisionStandings(reg).length);
-  const out = {};
-  for (const r of st) {
-    const others = st.filter(o => o.id !== r.id);
-    const rivals = others.filter(o => o.div === r.div);
-    const threat = others.filter(o => maxW(o) >= r.w).length;
-    if (!others.some(o => maxW(o) >= r.w)) out[r.id] = 'z';
-    else if (!rivals.some(o => maxW(o) >= r.w)) out[r.id] = 'y';
-    else if (threat <= wildCards) out[r.id] = 'x';
-    else {
-      const above = others.filter(o => o.w > maxW(r));
-      if (rivals.some(o => o.w > maxW(r)) && above.length >= IFL.PLAYOFF_TEAMS) out[r.id] = 'e';
-    }
-  }
-  return out;
-}
 function maxWeek(reg) { return reg.reduce((m, g) => Math.max(m, +g.week || 0), 0) || 10; }
 function renderSeason() {
   if (!NET.online || !NET.state || !NET.state.season) { $('#v-season').querySelector('.sgrid').classList.add('hide'); $('#champ').innerHTML = offlineNote(); $('#seasonTitle').textContent = 'Season'; $('#seasonStatus').textContent = ''; return; }
@@ -1602,7 +1698,8 @@ function renderSeason() {
   const n = serverNow();
   const lg = liveGame(), ng = nextGame();
   const focus = lg || ng;
-  if (selWeek == null) selWeek = focus ? focus.week : (S.playoffs ? 'P' : 1);
+  if (selWeek == null || (selWeek === 'P' && !S.playoffs && lastSeason !== S.number)) selWeek = focus ? focus.week : (S.playoffs ? 'P' : 1);
+  lastSeason = S.number;
   $('#seasonTitle').textContent = `IFL Season ${S.number}`;
   let status = '';
   if (S.champion) status = 'Season complete';
@@ -1619,8 +1716,14 @@ function renderSeason() {
     : dc ? `<div class="card champ" style="margin-bottom:12px;border-left:8px solid ${dc.colors[0]};font-size:18px">${crest(dc, 34)} Defending champions: ${esc(dc.full)} (Season ${prev.number})</div>` : '';
   if (S.offseason) $('#champ').insertAdjacentHTML('beforeend', `<div style="margin-bottom:12px">${offseasonHTML(S.offseason, S.number)}</div>`);
   if (S.playoffs) $('#champ').insertAdjacentHTML('beforeend', `<div class="card panel" style="margin-bottom:10px"><div class="hd"><h3>Playoff Bracket</h3></div>${bracketBig(S)}</div>`);
-  { const nd = IFL.divisionStandings(reg).length, wc = Math.max(0, IFL.PLAYOFF_TEAMS - nd); const sub = document.querySelector('#v-season .sgrid .card .hd .muted'); if (sub) sub.textContent = `Division winners + ${wc} wild card${wc === 1 ? '' : 's'} make the playoffs`; }
-  $('#standings').innerHTML = standingsHTML(games, true, S.playoffs && S.playoffs.info);
+  { const nd = IFL.divisionStandings(reg).length, wc = Math.max(0, IFL.PLAYOFF_TEAMS - nd); const sub = document.querySelector('#v-season .sgrid .card .hd .muted'); if (sub) sub.textContent = nd === 6 ? 'Per conference · 3 division winners + 1 wild card' : `Division winners + ${wc} wild card${wc === 1 ? '' : 's'} make the playoffs`; }
+  const split = S.teams.length === 24;
+  if (!split) standingsFilter = 'All';
+  LeagueView.filters($('#standingFilters'), split ? ['All','OFC','RFC'] : [], standingsFilter, value => {
+    standingsFilter = value;
+    renderSeason();
+  });
+  $('#standings').innerHTML = standingsHTML(games, true, S.playoffs && S.playoffs.info, standingsFilter);
   // weeks
   const wk = $('#weeks'); wk.innerHTML = '';
   for (let i = 1; i <= maxWeek(reg); i++) {
@@ -1631,7 +1734,9 @@ function renderSeason() {
   const pb = el('button', { class: selWeek === 'P' ? 'on' : '' }, 'Playoffs'); pb.onclick = () => { selWeek = 'P'; renderSeason(); }; wk.append(pb);
   const gs = games.filter(g => g.week === selWeek);
   const box = $('#weekGames'); box.innerHTML = '';
-  if (!gs.length) box.innerHTML = '<p class="muted" style="padding:12px 16px">Playoffs start once the regular season is complete. The top 4 teams qualify: 1 vs 4 and 2 vs 3, then the IFL Bowl.</p>';
+  if (!gs.length) box.innerHTML = split
+    ? '<p class="muted" style="padding:14px">Three division winners and one wild card qualify per conference. The winners of 1 vs 4 and 2 vs 3 play for each conference title. Both champions meet in the IFL Bowl.</p>'
+    : '<p class="muted" style="padding:12px 16px">Playoffs start once the regular season is complete. The top 4 teams qualify: 1 vs 4 and 2 vs 3, then the IFL Bowl.</p>';
   gs.forEach(g => box.append(gameRow(g, n, S.number)));
   renderLeaders(S.stats, $('#leaders'));
 }
@@ -1647,7 +1752,7 @@ function gameRow(g, n, seasonNo, histMode) {
   if (onAir) tag = `<span class="pill live">Live</span> <span data-liveq="${g.gid}" data-long>${liveQText(ls, true)}</span>`;
   else if (played) tag = '<span class="pill final">Final' + (r.ot ? '/OT' : '') + '</span>' + (r.instant ? 'Simmed' : g.airStart ? fmtWhen(g.airStart) : '');
   else tag = g.airStart ? fmtWhen(g.airStart) + ' · ' + esc(venueText(g.venue, H)) : 'Not scheduled yet' + (NET.state && NET.state.settings.paused ? ' (paused)' : '');
-  row.innerHTML = `<div style="min-width:0">${g.label ? `<div class="tag" style="color:var(--text);margin-bottom:2px">${g.label}</div>` : ''}${line(A, played && r.score[1], played && r.score[1] > r.score[0], 1)}${line(H, played && r.score[0], played && r.score[0] > r.score[1], 0)}<div class="tag" style="margin-top:4px">${tag}</div></div>`;
+  row.innerHTML = `<div style="min-width:0">${g.label ? `<div class="tag" style="color:var(--text);margin-bottom:2px">${LeagueView.mark(LeagueView.gameCode(g.gid),19)}${g.label}</div>` : ''}${line(A, played && r.score[1], played && r.score[1] > r.score[0], 1)}${line(H, played && r.score[0], played && r.score[0] > r.score[1], 0)}<div class="tag" style="margin-top:4px">${tag}</div></div>`;
   const act = el('div', { class: 'act' });
   if (onAir) {
     const b = el('button', { class: 'btn primary' }, 'Watch Live');
@@ -1658,7 +1763,7 @@ function gameRow(g, n, seasonNo, histMode) {
     b.onclick = async () => watchLocal(g, 'replay', `Season ${seasonNo} · ${gameLabel(g)} · ${A.abbr} @ ${H.abbr}`, histMode ? await seasonRosters(seasonNo) : null);
     act.append(b);
   } else if (!histMode && NET.state && NET.state.season) {
-    const p = IFL.pregameWinProb(g.home, g.away, { rosters: NET.state.season.rosters, out: g.out || [], playoff: !!g.playoff, venue: g.venue || undefined });
+    const p = IFL.pregameWinProb(g.home, g.away, { rosters: NET.state.season.rosters, out: g.out || [], simVersion:g.simVersion, playoff: !!g.playoff, venue: g.venue || undefined });
     const fav = p >= 0.5 ? H : A, pct = Math.round(Math.max(p, 1 - p) * 100);
     act.innerHTML = `<span class="muted" style="font-size:11.5px;font-weight:700;text-align:right">${fav.abbr} ${pct}%<br><span style="font-weight:600">win chance</span></span>`;
   }
@@ -1678,8 +1783,8 @@ function renderLeaders(stats, target, rosters) {
 // ---------------------------------------------------------------- HOME (ESPN-style front page)
 const simCache = {};
 function simOf(g, rosters) { // re-run a finished game (deterministic) to get its box score
-  if (!simCache[g.gid + g.seed]) simCache[g.gid + g.seed] = IFL.simulateGame(g.home, g.away, g.seed, { playoff: !!g.playoff, rosters: rosters || curRosters(), out: g.out || [], venue: g.venue || undefined });
-  return simCache[g.gid + g.seed];
+  if (!simCache[(g.simVersion??1)+'|'+g.gid+'|'+g.seed]) simCache[(g.simVersion??1)+'|'+g.gid+'|'+g.seed] = IFL.simulateGame(g.home, g.away, g.seed, { simVersion:g.simVersion, playoff: !!g.playoff, rosters: rosters || curRosters(), out: g.out || [], venue: g.venue || undefined });
+  return simCache[(g.simVersion??1)+'|'+g.gid+'|'+g.seed];
 }
 function starOf(sim, ti) {
   let b = null;
@@ -1696,16 +1801,16 @@ function headlines() {
   const aired = S.games.filter(g => g.result && g.airStart + g.dur <= n).sort((a, b) => ((b.result.at || 0) - (a.result.at || 0)) || (b.airStart - a.airStart));
   for (const g of aired.slice(0, 6)) {
     const sim = simOf(g), [hs, as] = g.result.score, wi = hs > as ? 0 : as > hs ? 1 : -1;
-    if (wi < 0) { out.push({ t: g.airStart, team: teamById(g.home), h: `${teamById(g.away).full} and ${teamById(g.home).full} play to a ${hs}–${as} tie` }); continue; }
+    if (wi < 0) { out.push({ t: g.airStart, gid:g.gid, team: teamById(g.home), h: `${teamById(g.away).full} and ${teamById(g.home).full} play to a ${hs}–${as} tie` }); continue; }
     const W = teamById(wi === 0 ? g.home : g.away), Lt = teamById(wi === 0 ? g.away : g.home), ws = Math.max(hs, as), ls = Math.min(hs, as);
     const star = starOf(sim, wi);
-    const p = IFL.pregameWinProb(g.home, g.away, { rosters: curRosters(), out: g.out || [], playoff: !!g.playoff, venue: g.venue || undefined });
+    const p = IFL.pregameWinProb(g.home, g.away, { rosters: curRosters(), out: g.out || [], simVersion:g.simVersion, playoff: !!g.playoff, venue: g.venue || undefined });
     const wp = wi === 0 ? p : 1 - p;
     const verb = ws - ls >= 21 ? 'rout' : ws - ls <= 3 ? 'edge' : 'beat';
     let h = g.gid === 'P-F' ? `${W.full} win the IFL Bowl, ${ws}–${ls} over the ${Lt.name}` : `${W.name} ${verb} ${Lt.name} ${ws}–${ls}${g.result.ot ? ' in overtime' : ''}`;
     let sub = star ? `${star.p.name} led the way with ${star.line}.` : '';
     if (wp < 0.35 && g.gid !== 'P-F') sub = `Upset: the ${W.name} had a ${Math.round(wp * 100)}% chance before kickoff. ` + sub;
-    if (g.playoff && g.gid !== 'P-F') sub = `${W.full} advance to the IFL Bowl. ` + sub;
+    if (g.playoff && g.gid !== 'P-F') sub = `${W.full} advance to the ${IFL.destination(g.gid)}. ` + sub;
     out.push({ t: g.airStart, team: W, h, sub, gid: g.gid, tag: g.playoff ? (g.gid === 'P-F' ? 'IFL Bowl' : 'Playoffs') : 'Week ' + g.week });
   }
   // long-term injuries to starters
@@ -1717,19 +1822,68 @@ function headlines() {
   const cl = clinchMarks(reg) || {};
   for (const [id, m] of Object.entries(cl)) if (m !== 'e') out.push({ t: 0, team: teamById(id), h: `${teamById(id).full} clinch ${m === 'z' ? 'the top seed' : m === 'y' ? 'the ' + (divOfTeam(id) || {}).name + ' title' : 'a playoff spot'}`, tag: 'Clinched' });
   // expansion news
-  const S1 = NET.state.season, newbies = IFL.TEAMS.filter(t => S1.teams && !S1.teams.includes(t.id));
-  if (newbies.length) out.splice(Math.min(1, out.length), 0, { t: 0, team: newbies[0], h: `${newbies.map(t => t.full).join(' and ')} join the IFL in Season ${S1.number + 1}`, sub: newbies.map(t => `${t.name}: ${IFL.divName(t.div)}`).join(' · ') + `. The league grows to ${IFL.TEAMS.length} teams in ${IFL.DIVISIONS.length} divisions (${IFL.DIVISIONS.map(d => d.name).join(', ')}) with a ${((NET.state.calendar || {}).next || {}).weeks || ''}-game season.`, tag: 'Expansion' });
-  const exp = S1.offseason && S1.offseason.expansion;
-  if (exp && !S1.games.some(g => g.result)) out.unshift({ t: 0, team: teamById(exp[0]), h: `Welcome to the IFL: ${exp.map(id => teamById(id).full).join(' and ')}`, sub: 'The expansion teams play their first season.', tag: 'Expansion' });
+  const S1 = NET.state.season;
+  if (S1.number === 4 || (S1.number === 5 && !reg.some(g => g.result))) {
+    out.unshift(
+      { team:teamById('KYL'), tag:'Realignment', h:'Kyleton sides with the six',
+        sub:'The Polar Bears backed Miskauga and the other five breakaway clubs after years in the Silvers’ shadow. They join Laiyford, Bradyville and Troyersford in RFC Central.' },
+      { team:teamById('ARG'), tag:'Rivalry', h:'Silvers hold the edge, +209 to +203',
+        sub:'Including the playoffs, Argiroupolis and Kyleton led the IFL in point differential through Season 4. The Silvers won two Bowls. Kyleton never reached one.' },
+      { team:teamById('WES'), tag:'Expansion', h:'Three new faces out West',
+        sub:'Westfield brings the Vanguards to RFC West. The Capitalopolis Pilots and Brewstown Brewers join the Smokers and Wonders in OFC West.' },
+      { team:teamById('NSO'), tag:'Divisions', h:'The reigning champions move to Central',
+        sub:'New Southington and New Dodson Mill move to OFC Central. Laiyford shifts to RFC Central and Parikia heads east.' },
+      { team:teamById('OC1'), tag:'Expansion', h:'Fillmore Park completes the field',
+        sub:'The Falcons take the final place in OFC Central. Mt. Lebanon joins RFC East, while Bordenville and Syndicate round out OFC East. All six divisions now have four clubs.' });
+  }
   return out.slice(0, 9);
 }
 function featuredGame() {
   const lg = liveGame(), ng = nextGame(), lf = lastFinished();
   return lg ? { g: lg, kind: 'live' } : ng ? { g: ng, kind: 'next' } : lf ? { g: lf, kind: 'final' } : null;
 }
+// The home feed refreshes every 15 seconds. Keep the player outside it.
+const filmDialog = $('#splitFilm');
+const film = filmDialog.querySelector('video');
+const filmChapters = [...filmDialog.querySelectorAll('[data-start]')];
+filmChapters.forEach(button => {
+  button.onclick = () => {
+    film.currentTime = Number(button.dataset.start);
+    film.play().catch(() => {}); // Native controls stay available.
+  };
+});
+film.addEventListener('timeupdate', () => {
+  const active = filmChapters.filter(b => Number(b.dataset.start) <= film.currentTime).pop();
+  filmChapters.forEach(b => {
+    if (b === active) b.setAttribute('aria-current', 'time');
+    else b.removeAttribute('aria-current');
+  });
+});
+filmDialog.onclose = () => {
+  film.pause();
+  $('#watchFilm')?.focus({ preventScroll: true });
+};
+function showFilm() {
+  filmDialog.showModal();
+  if (!film.src) {
+    film.poster = film.dataset.poster;
+    film.src = $('#splitFilm a[download]').href;
+  }
+  film.play().catch(() => {}); // The player controls remain available if playback is blocked.
+}
+const updateStories = createHeadlineBanner($('#homeStories'), {
+  crest, esc, divOfTeam,
+  openClub(id) {
+    selTeam = id;
+    teamFilter = 'All';
+    showView('teams');
+    $('#teamDetail').scrollIntoView({block:'center'});
+  },
+  replay: gid => recWatch(NET.state.season.number, gid)
+});
 function renderHome() {
   const body = $('#homeBody');
-  if (!NET.online || !NET.state || !NET.state.season) { body.innerHTML = offlineNote('The Live tab still plays exhibition games.'); return; }
+  if (!NET.online || !NET.state || !NET.state.season) { $('#homeHeading').replaceChildren(); updateStories([]); body.innerHTML = offlineNote('The Live tab still plays exhibition games.'); return; }
   const S = NET.state.season, n = serverNow(), f = featuredGame();
   let hero = '';
   if (f) {
@@ -1737,10 +1891,10 @@ function renderHome() {
     const ls = f.kind === 'live' ? liveState(g) : null; // the score as aired so far (patched every second by patchLiveScores)
     const sc = f.kind === 'final' ? [g.result.score[0], g.result.score[1]] : ls ? ls.score : null;
     const status = f.kind === 'live' ? `<span class="pill live">Live</span> <span data-liveq="${g.gid}" data-long>${liveQText(ls, true)}</span>` : f.kind === 'next' ? `<span class="pill next">Up next</span> ${fmtWhen(g.airStart)} · kickoff in ${fmtIn(g.airStart - n)}` : '<span class="pill final">Final</span>';
-    const p = IFL.pregameWinProb(g.home, g.away, { rosters: S.rosters, out: g.out || [], playoff: !!g.playoff, venue: g.venue || undefined });
+    const p = IFL.pregameWinProb(g.home, g.away, { rosters: S.rosters, out: g.out || [], simVersion:g.simVersion, playoff: !!g.playoff, venue: g.venue || undefined });
     const side = (t, score, right) => `<div class="hs${right ? ' r' : ''}">${crest(t, 76)}<div><div class="hc">${esc(t.city)}</div><div class="hn">${esc(t.name)}</div><div class="hr">${g.playoff ? '' : recStr(recordOf(t.id))}</div></div>${score != null ? `<div class="hsc"${ls ? ` data-live="${g.gid}" data-side="${right ? 0 : 1}"` : ''}>${score}</div>` : ''}</div>`;
     hero = `<div class="card herocard${bowl ? ' bowl' : g.playoff ? ' po' : ''}">
-      <div class="hhd">${bowl ? TROPHY + '<b>The IFL Bowl</b>' : g.playoff ? '<b>IFL Playoffs · Semifinal</b>' : `<b>Season ${S.number} · Week ${g.week}</b>`}<span>${status}</span></div>
+      <div class="hhd">${bowl ? TROPHY + '<b>The IFL Bowl</b>' : g.playoff ? `${LeagueView.mark(LeagueView.gameCode(g.gid),24)}<b>${IFL.roundName(g.gid)}</b>` : `<b>Season ${S.number} · Week ${g.week}</b>`}<span>${status}</span></div>
       <div class="hbody">${side(A, sc ? sc[1] : null)}<div class="hvs">${sc ? '–' : '@'}</div>${side(H, sc ? sc[0] : null, true)}</div>
       <div class="hft"><span class="muted">${f.kind === 'next' ? `Pregame odds: ${A.abbr} ${Math.round((1 - p) * 100)}% · ${H.abbr} ${Math.round(p * 100)}%` : esc(venueText(g.venue, H)) + ' · ' + gameLabel(g)}</span>
       <button class="btn ${f.kind === 'live' ? 'live' : 'primary'}" id="heroBtn">${f.kind === 'live' ? 'Watch live' : f.kind === 'next' ? 'Go to Gamecast' : 'Replay'}</button></div></div>`;
@@ -1749,43 +1903,50 @@ function renderHome() {
   const hlHTML = hl.length ? hl.map((x, i) => `<div class="hl${i === 0 ? ' top' : ''}">${crest(x.team, i === 0 ? 46 : 32)}<div><div class="tg">${x.tag || 'News'}</div><div class="hh">${esc(x.h)}</div>${x.sub ? `<div class="hs2">${esc(x.sub)}</div>` : ''}</div></div>`).join('') : '<p class="muted" style="padding:12px 14px;margin:0">Headlines appear once games are played.</p>';
   const focusWeek = f ? f.g.week : 1;
   const reg = S.games.filter(g => !g.playoff);
-  const mini = IFL.divisionStandings(reg).map(d => `<div class="sect" style="margin:10px 0 4px">${d.name}</div><table class="t">${d.rows.map(r => { const t = teamById(r.id); return `<tr><td class="l"><span class="tcell">${crest(t, 22)} ${esc(t.name)}</span></td><td>${recStr(r)}</td></tr>`; }).join('')}</table>`).join('');
-  body.innerHTML = `<div class="homegrid">
+  const mini = IFL.divisionStandings(reg).map(d => `<div class="sect" data-conf="${d.conference || ''}" style="margin:10px 0 4px">${LeagueView.mark(d.conference)}${d.name}</div><table class="t">${d.rows.map(r => { const t = teamById(r.id); return `<tr><td class="l"><span class="tcell">${crest(t, 22)} ${esc(t.name)}</span></td><td>${recStr(r)}</td></tr>`; }).join('')}</table>`).join('');
+  const newsPanel = `<div class="card panel" style="margin-bottom:10px"><div class="hd"><h3>Top Headlines</h3></div><div class="hls">${hlHTML}</div></div>`;
+  const opening = S.number === 5 && !reg.some(g => g.result);
+  body.classList.toggle('opening', opening);
+  $('#homeHeading').innerHTML = LeagueView.masthead(S,NET.state.settings);
+  updateStories(hl);
+  body.innerHTML = `${LeagueView.alignment(S,crest)}<div class="homegrid">
     <div>${hero}${S.playoffs ? `<div class="card panel" style="margin-bottom:10px"><div class="hd"><h3>Playoff Bracket</h3></div>${bracketBig(S)}</div>` : ''}
-      <div class="card panel" style="margin-bottom:10px"><div class="hd"><h3>Top Headlines</h3></div><div class="hls">${hlHTML}</div></div>
+      ${opening ? '' : newsPanel}
       <div class="card panel"><div class="hd"><h3>${focusWeek === 'P' ? 'Playoffs' : 'Week ' + focusWeek} Scoreboard</h3></div><div class="slate" id="homeSlate"></div></div></div>
-    <aside><div class="card panel" style="margin-bottom:10px"><div class="hd"><h3>Standings</h3></div><div style="padding:0 12px 12px">${mini}</div></div>
-      <div class="card panel"><div class="hd"><h3>League Leaders</h3></div><div class="leaders" id="homeLeaders" style="grid-template-columns:1fr"></div></div></aside></div>`;
+    <aside>${opening ? newsPanel : `<div class="card panel" style="margin-bottom:10px"><div class="hd"><h3>Standings</h3></div><div style="padding:0 12px 12px">${mini}</div></div>
+      <div class="card panel"><div class="hd"><h3>League Leaders</h3></div><div class="leaders" id="homeLeaders" style="grid-template-columns:1fr"></div></div>`}</aside></div>`;
+  const watchFilm = $('#watchFilm');
+  if (watchFilm) watchFilm.onclick = showFilm;
+  body.querySelectorAll('[data-standings]').forEach(button => button.onclick = () => {
+    standingsFilter = button.dataset.standings;
+    showView('season');
+    $('#standingFilters').scrollIntoView({block:'nearest'});
+  });
+  body.querySelectorAll('[data-club]').forEach(button => button.onclick = () => {
+    selTeam = button.dataset.club;
+    teamFilter = 'All';
+    showView('teams');
+    $('#teamDetail').scrollIntoView({block:'center'});
+  });
   const slate = $('#homeSlate');
   S.games.filter(g => g.week === focusWeek).forEach(g => slate.append(gameRow(g, n, S.number)));
-  renderLeaders(S.stats, $('#homeLeaders'));
-  $('#homeLeaders').querySelectorAll('.lb').forEach((lb, i) => { if (i > 3) lb.remove(); else lb.querySelectorAll('div').forEach((d, j) => { if (j >= 3) d.remove(); }); });
+  if (!opening) renderLeaders(S.stats, $('#homeLeaders'));
+  body.querySelectorAll('#homeLeaders .lb').forEach((lb, i) => { if (i > 3) lb.remove(); else lb.querySelectorAll('div').forEach((d, j) => { if (j >= 3) d.remove(); }); });
   const hb = $('#heroBtn');
   if (hb) hb.onclick = () => { const g = f.g; if (f.kind === 'final') watchLocal(g, 'replay', `Season ${S.number} · ${gameLabel(g)} · ${teamById(g.away).abbr} @ ${teamById(g.home).abbr}`); else { followLive = true; showView('game'); syncLive(true); } };
 }
 // a larger bracket for the Home and Season pages
-function bracketBig(S) {
-  const g3 = S.games.filter(g => g.playoff), info = S.playoffs.info || [], n = serverNow();
-  const seed = id => { const x = info.find(i => i.id === id); return x ? x.seed : ''; };
-  const m = (g, lab, ids) => {
-    const aired = g && g.result && g.airStart + g.dur <= n;
-    const teams = g ? [g.away, g.home] : ids;
-    const rows = teams.map((id, k) => {
-      if (!id) return `<div class="br-t muted">TBD</div>`;
-      const t = teamById(id), sc = aired ? g.result.score[k === 0 ? 1 : 0] : '', w = aired && sc > g.result.score[k === 0 ? 0 : 1];
-      return `<div class="br-t${aired && !w ? ' l' : ''}"><span class="sd">${seed(id)}</span>${crest(t, 22)}<span class="nm">${esc(t.name)}</span><b>${sc}</b></div>`;
-    }).join('');
-    const on = g && g.airStart != null && g.airStart <= n && n < g.airStart + g.dur;
-    return `<div class="br-m"><div class="br-l">${lab}${on ? ' · <span style="color:var(--live)">LIVE</span>' : g && g.airStart && !aired ? ' · ' + fmtWhen(g.airStart) : ''}</div>${rows}</div>`;
-  };
-  const s = info.map(x => x.id);
-  const sf1 = g3.find(g => g.gid === 'P-SF1'), sf2 = g3.find(g => g.gid === 'P-SF2'), fin = g3.find(g => g.gid === 'P-F');
-  return `<div class="bracketbig"><div class="br-col">${m(sf1, 'Semifinal · 1 vs 4', [s[3], s[0]])}${m(sf2, 'Semifinal · 2 vs 3', [s[2], s[1]])}</div><div class="br-col fin">${m(fin, 'IFL Bowl', [null, null])}${S.champion ? `<div class="br-ch">${TROPHY}<b>${esc(teamById(S.champion).full)}</b><span>Champions</span></div>` : ''}</div></div>`;
-}
-
 // ---------------------------------------------------------------- HISTORY
+const renderTimeline = createTimeline({
+  root: $('#v-timeline'), NET, crest, esc, serverNow, offlineNote,
+  replay: (number, gid) => recWatch(number, gid),
+  archive: number => {
+    histSel = number;
+    showView('history', true);
+  }
+});
 let histSel = null;
-async function renderHistory() {
+async function renderHistory(jumpToArchive = false) {
   const body = $('#histBody');
   if (!NET.online) { body.innerHTML = offlineNote(); return; }
   if (!NET.history) {
@@ -1842,14 +2003,16 @@ async function renderHistory() {
     let det = {};
     try { det = sel.current ? NET.state.season : await seasonDetail(sel.number); } catch (e) {}
     if (histSel !== sel.number) return; // user switched seasons while loading
-    sb.innerHTML = `<div class="sgrid" style="padding:12px 16px"><div><div class="sect">${sel.current ? 'Standings' : 'Final standings'}</div>${standingsHTML(sel.games, !!sel.format && String(sel.format).startsWith('div'), sel.seedInfo)}<div class="sect">Leaders</div><div class="leaders" id="histLeaders" style="padding:0"></div></div><div><div class="sect">Results</div><div id="histGames" class="slate" style="padding:0"></div></div></div>` +
+    const playoffTree = sel.seeds && sel.seedInfo ? bracketBig({ ...sel, playoffs:{ seeds:sel.seeds, info:sel.seedInfo } }) : '';
+    sb.innerHTML = playoffTree + `<div class="sgrid"  style="padding:12px 16px"><div><div class="sect">${sel.current ? 'Standings' : 'Final standings'}</div>${standingsHTML(det.games || sel.games, !!sel.format && String(sel.format).startsWith('div'), sel.seedInfo)}<div class="sect">Leaders</div><div class="leaders" id="histLeaders" style="padding:0"></div></div><div><div class="sect">Results</div><div id="histGames" class="slate" style="padding:0"></div></div></div>` +
       (det.offseason ? `<div style="padding:0 16px 14px">${offseasonHTML(det.offseason, sel.number)}</div>` : '');
     renderLeaders(det.stats || sel.stats || {}, $('#histLeaders'), det.rosters);
     const hg = $('#histGames');
-    const order = g => (g.playoff ? 100 : g.week) * 10 + (g.gid === 'P-F' ? 5 : 0);
+    const order = g => (g.playoff ? 100 : g.week) * 10 + (g.gid === 'P-F' ? 5 : g.gid.endsWith('-CC') ? 3 : 0);
     const list = sel.games.slice().sort((a, b) => order(b) - order(a) || (b.airStart || 0) - (a.airStart || 0));
     if (!list.length) hg.innerHTML = '<p class="muted">No games played.</p>';
     list.forEach(g => hg.append(gameRow(g, serverNow(), sel.number, true)));
+    if (jumpToArchive && view === 'history') $('#histSeason').scrollIntoView({block:'start',behavior:'instant'});
   }
 }
 
@@ -1880,26 +2043,71 @@ function offseasonHTML(rep, seasonNo) {
 function injuryLabel(inj) { return inj.total >= 99 ? 'Out for season' : `Out ${inj.left} more game${inj.left === 1 ? '' : 's'}`; }
 
 // ---------------------------------------------------------------- TEAMS
+let teamFilter = 'All';
 let selTeam = 'MIS';
 function stadiumLine(t) {
   const V = NET.state && NET.state.venues;
   const st = V && V.stadiums[t.id];
   if (st) return `🏟 ${esc(st.name)} · ${esc(st.town)}`;
   const owners = V ? Object.keys(V.stadiums) : [];
+  if (!owners.length && !IFL.located(t)) return 'Stadium and location pending';
   if (!owners.length) return `Home games in ${esc(t.city)} · X ${t.x.toLocaleString()}, Z ${t.z.toLocaleString()}`;
   const at = owners.includes(V.homeAt[t.id]) ? V.homeAt[t.id] : owners.includes('MIS') ? 'MIS' : owners[0];
   return `No stadium yet · home games at ${esc(V.stadiums[at].name)}, ${esc(V.stadiums[at].town)}`;
 }
+function clubProgress(team,season) {
+  if(!season || season.number<5 || !season.teamRatings?.[team.id])return '';
+  const past=(NET.state.historyIndex||[]).filter(s=>s.teamRatings?.[team.id])
+    .sort((a,b)=>a.number-b.number);
+  const years=[...past,season].slice(-8);
+  const titles=past.filter(s=>s.champion===team.id).length;
+  const ratings=season.teamRatings[team.id], previous=past.at(-1)?.teamRatings[team.id];
+  const improved=team.players.filter(p=>p.r>p.prevR).length;
+  const drafted=team.players.filter(p=>p.rookie).length;
+  const changes=[['ovr','Overall'],['off','Offense'],['def','Defense']].map(([key,label])=>{
+    const change=previous?ratings[key]-previous[key]:null;
+    const direction=change>0?'gain':change<0?'loss':'';
+    const value=change==null?'New':change===0?'Even':change>0?'+'+change:String(change);
+    return `<div><small>${label}</small><b>${ratings[key]}</b> <span class="${direction}">${value}</span></div>`;
+  }).join('');
+  const trend=years.map(s=>{
+    const value=s.teamRatings[team.id].ovr;
+    const title=s.champion===team.id?' · Bowl champion':'';
+    return `<div title="Season ${s.number} · ${value} overall${title}"><b>${value}</b>
+      <i style="height:${Math.max(3,Math.min(100,(value-55)*2.5))}%"></i><small>S${s.number}${title?' ★':''}</small></div>`;
+  }).join('');
+  const details=[];
+  if(previous)details.push(improved+' players improved');
+  if(drafted)details.push(drafted+' rookies');
+  if(titles)details.push(titles+' IFL Bowl '+(titles===1?'title':'titles'));
+  return `<section class="clubProgress"><div><h3>Roster progress</h3>
+    <p>Season ${season.number} · ${previous?'Change since S'+past.at(-1).number:'First season'} · Healthy roster</p>
+    <div class="clubChanges">${changes}</div>
+    ${details.length?'<p>'+details.join(' · ')+'</p>':''}</div>
+    <div class="clubTrend" aria-label="Overall rating history">${trend}</div></section>`;
+}
 function renderTeams() {
   // team picker: every team visible, grouped by division
   const chips = $('#teamChips'); chips.innerHTML = '';
-  for (const d of IFL.DIVISIONS) {
-    const grp = el('div', { class: 'tpgrp' }, `<div class="tplab">${esc(d.name)}</div>`);
+  const current = NET.state?.season;
+  const legacy = current && current.number < 5;
+  if (!legacy && teamFilter === 'Current season') teamFilter = 'All';
+  LeagueView.filters($('#clubFilters'), legacy ? ['All','OFC','RFC','Current season'] : ['All','OFC','RFC'], teamFilter, value => {
+    teamFilter = value;
+    if (value === 'Current season') selTeam = current.teams[0];
+    else if (value !== 'All' && teamById(selTeam).conference !== value) selTeam = T.find(t => t.conference === value).id;
+    renderTeams();
+  });
+  $('#clubEra').textContent = legacy && teamFilter !== 'Current season' ? 'Season 5 alignment' : '';
+  const divisions = teamFilter === 'Current season' ? seasonDivisions() : IFL.DIVISIONS;
+  for (const d of divisions) {
+    if (d.conference && teamFilter !== 'All' && teamFilter !== d.conference) continue;
+    const grp = el('div', { class: 'tpgrp ' + (d.conference || '') }, `<div class="tplab">${LeagueView.mark(d.conference,26)}${esc(d.name)}</div>`);
     const grid = el('div', { class: 'tpgrid' });
     for (const id of d.teams) {
       const t = teamById(id);
-      const b = el('button', { class: 'tp' + (t.id === selTeam ? ' on' : ''), style: `--tc:${t.colors[0]}`, 'aria-pressed': t.id === selTeam ? 'true' : 'false' },
-        `${crest(t, 30)}<span><small>${esc(t.city)}${inSeason(t.id) ? '' : ' · <em class="joins">Joins next season</em>'}</small><b>${esc(t.name)}</b></span>`);
+      const b = el('button', { class: 'tp' + (t.placeholder ? ' vacant' : '') + (t.id === selTeam ? ' on' : ''), style: `--tc:${t.colors[0]}`, 'aria-pressed': t.id === selTeam ? 'true' : 'false' },
+        `${crest(t, 30)}<span><small>${esc(t.city)}${inSeason(t.id) ? '' : ' · <em class="joins">Expansion</em>'}</small><b>${esc(t.name)}</b></span>`);
       b.onclick = () => { selTeam = t.id; renderTeams(); };
       grid.append(b);
     }
@@ -1911,10 +2119,10 @@ function renderTeams() {
     const tile0 = LOGOS[tt.id] ? crest(tt, 84) : `<span style="background:#fff;border-radius:3px;padding:5px;display:inline-flex">${crest(tt, 74)}</span>`;
     $('#teamDetail').innerHTML = `<div class="card">
       <div class="thero" style="--tc:${c0};--tc2:${tt.colors[1]};--ti:${ink(c0)}"><div class="in">${tile0}
-        <div><h2>${esc(tt.full)}</h2><div class="sub">Expansion team · joins ${esc(IFL.divName(tt.div))} in Season ${S.number + 1}</div><div class="sub" style="margin-top:3px">${stadiumLine(tt)}</div></div></div><div class="stripe"></div></div>
+        <div><h2>${esc(tt.full)}</h2><div class="sub">${tt.placeholder ? 'Open franchise' : 'Expansion team'} · joins ${esc(divOfTeam(tt.id).name)} in Season ${IFL.PRE_SPLIT.includes(tt.id) ? 2 : 5}</div><div class="sub" style="margin-top:3px">${stadiumLine(tt)}</div></div></div><div class="stripe"></div></div>
       <div class="pad" style="padding:18px 20px">
-        <p style="margin:0 0 8px;font-weight:700">The ${esc(tt.name)} start playing when Season ${S.number + 1} begins.</p>
-        <p class="muted" style="margin:0">Their roster of new players is created at that moment, together with the offseason for the rest of the league, so it isn't shown yet. From then on they play a full ${((NET.state.calendar || {}).next || {}).weeks || ''}-game season in ${esc(IFL.divName(tt.div))}.</p>
+        <p style="margin:0 0 8px;font-weight:700">The ${esc(tt.name)} start playing when Season ${IFL.PRE_SPLIT.includes(tt.id) ? 2 : 5} begins.</p>
+        <p class="muted" style="margin:0">Their roster of new players is created at that moment, together with the offseason for the rest of the league, so it isn't shown yet. From then on they play a full ${((NET.state.calendar || {}).next || {}).weeks || ''}-game season in ${esc(divOfTeam(tt.id).name)}.</p>
       </div></div>`;
     return;
   }
@@ -1941,7 +2149,12 @@ function renderTeams() {
   if (S && S.teamRatings && S.teamRatings[selTeam]) hist.push([S.number, S.teamRatings[selTeam].ovr, S.champion === selTeam]);
   const injList = injIds.map(pid => injuries[pid]).sort((a, b) => b.left - a.left);
   // record + place in the division this season
-  let place = (divOfTeam(t.id) || {}).name || IFL.divName(t.div), recTxt = '';
+  const division = divOfTeam(t.id);
+  const splitStory = S?.number >= 5 && ({
+    KYL: 'The Polar Bears backed Miskauga’s six-club split and moved to RFC Central after four seasons without a Bowl appearance. Their +203 point differential, including playoffs, trailed only the Silvers (+209).',
+    ARG: 'The Silvers edged Kyleton 30–27 in the first IFL semifinal between the rivals. Argiroupolis won two of the first four Bowls. Kyleton was still chasing its first appearance when it left for the RFC.'
+  })[t.id];
+  let place = division?.name || IFL.divName(t.div), recTxt = '';
   if (S) {
     const reg = S.games.filter(g => !g.playoff);
     if (reg.some(g => g.result)) {
@@ -1954,16 +2167,18 @@ function renderTeams() {
   const tile = LOGOS[t.id] ? crest(t, 84) : `<span style="background:#fff;border-radius:3px;padding:5px;display:inline-flex">${crest(t, 74)}</span>`;
   $('#teamDetail').innerHTML = `<div class="card">
     <div class="thero" style="--tc:${c};--tc2:${t.colors[1]};--ti:${ink(c)}"><div class="in">${tile}
-      <div><h2>${esc(t.full)}</h2><div class="sub">${recTxt ? recTxt + ' · ' : ''}${esc(place)}</div><div class="sub" style="margin-top:3px">${stadiumLine(t)}</div></div>
+      <div><h2>${esc(t.full)}</h2><div class="sub affiliation">${LeagueView.mark(division?.conference)}${recTxt ? recTxt + ' · ' : ''}${esc(place)}</div><div class="sub" style="margin-top:3px">${stadiumLine(t)}</div></div>
       <div class="stats"><div><b>${rt.ovr}</b><span>Overall</span></div><div><b>${rt.off}</b><span>Offense</span></div><div><b>${rt.def}</b><span>Defense</span></div></div></div><div class="stripe"></div></div>
+    ${clubProgress(t,S)}
+    ${splitStory ? `<aside class="clubHistory"><strong>The conference split</strong> ${splitStory}</aside>` : ''}
     <div class="pad two">
       <div>${bar('Quarterback', rt.qb)}${bar('Running Back', rt.rb)}${bar('Receivers', rt.rec)}${bar('Offensive Line', rt.ol)}${bar('Pass Rush', rt.rush)}${bar('Run Defense', rt.runD)}${bar('Coverage', rt.cov)}${bar('Kicker', rt.k)}${bar('Punter', rt.p)}</div>
       <div>
         <div class="sect">Injury report</div>
         ${injList.length ? `<table class="t">${injList.map(x => `<tr><td class="l">${x.pos} ${esc(x.short)}</td><td class="l muted">${x.part}</td><td class="l" style="color:var(--bad)">${injuryLabel(x)}</td></tr>`).join('')}</table>
           <p class="muted" style="font-size:12px">Healthy, this team rates ${healthy.ovr} overall.</p>` : '<p class="muted">No injuries.</p>'}
-        <div class="sect">Rating by season</div>
-        ${hist.length ? `<div class="row" style="gap:6px">${hist.map(([n, o, ch]) => `<span class="chip TIMEOUT" style="font-size:12px;padding:3px 8px">S${n} <b style="color:var(--text)">${o}</b>${ch ? ' 🏆' : ''}</span>`).join('')}</div>` : '<p class="muted">—</p>'}
+        ${S?.number>=5&&S.teamRatings?.[t.id]?'':`<div class="sect">Rating by season</div>
+        ${hist.length ? `<div class="row" style="gap:6px">${hist.map(([n, o, ch]) => `<span class="chip TIMEOUT" style="font-size:12px;padding:3px 8px">S${n} <b style="color:var(--text)">${o}</b>${ch ? ' 🏆' : ''}</span>`).join('')}</div>` : '<p class="muted">—</p>'}`}
         <p class="muted" style="font-size:12px;margin-top:12px">Players age every offseason: young players usually improve, veterans decline and eventually retire, and the draft brings in new rookies (worst team picks first). Injuries keep players out for a number of games; the best healthy player starts.</p>
       </div>
     </div>
@@ -1977,40 +2192,6 @@ function renderTeams() {
 }
 
 // ---------------------------------------------------------------- MAP
-let mapSel = null;
-function renderMap() {
-  const svg = $('#map'); svg.innerHTML = '';
-  const xs = T.map(t => t.x), zs = T.map(t => t.z);
-  const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
-  const pad = 80, W = 1000, H = 560;
-  const sc = Math.min((W - pad * 2) / (maxX - minX), (H - pad * 2) / (maxZ - minZ));
-  const ox = (W - (maxX - minX) * sc) / 2, oz = (H - (maxZ - minZ) * sc) / 2;
-  const Pt = t => [ox + (t.x - minX) * sc, oz + (t.z - minZ) * sc];
-  const ns = (tag, a, par) => { const e = document.createElementNS(SVGNS, tag); for (const k in a) setA(e, k, a[k]); (par || svg).appendChild(e); return e; };
-  const g = ns('g', { stroke: 'var(--border)', 'stroke-width': 1 });
-  for (let x = Math.ceil(minX / 2000) * 2000 - 4000; x <= maxX + 4000; x += 2000) { const px = ox + (x - minX) * sc; if (px > 0 && px < W) { ns('line', { x1: px, y1: 0, x2: px, y2: H }, g); const tx = ns('text', { x: px + 4, y: H - 8, fill: 'var(--muted)', 'font-size': 11, stroke: 'none' }, g); tx.textContent = 'X ' + x; } }
-  for (let z = Math.ceil(minZ / 2000) * 2000 - 4000; z <= maxZ + 4000; z += 2000) { const pz = oz + (z - minZ) * sc; if (pz > 0 && pz < H) { ns('line', { x1: 0, y1: pz, x2: W, y2: pz }, g); const tz = ns('text', { x: 6, y: pz - 4, fill: 'var(--muted)', 'font-size': 11, stroke: 'none' }, g); tz.textContent = 'Z ' + z; } }
-  const nt = ns('text', { x: W - 30, y: 34, fill: 'var(--muted)', 'font-size': 14, 'font-weight': 700, 'text-anchor': 'middle' }); nt.textContent = 'N ↑';
-  if (mapSel) {
-    const a = teamById(mapSel);
-    T.forEach(t => { if (t.id === mapSel) return; const [x1, y1] = Pt(a), [x2, y2] = Pt(t);
-      ns('line', { x1, y1, x2, y2, stroke: a.colors[0], 'stroke-width': 2, 'stroke-dasharray': '5 5', opacity: .8 });
-      const lb = ns('text', { x: (x1 + x2) / 2, y: (y1 + y2) / 2 - 4, fill: 'var(--text)', 'font-size': 11, 'font-weight': 600, 'text-anchor': 'middle', 'paint-order': 'stroke', stroke: 'var(--surface-2)', 'stroke-width': 4 }); lb.textContent = IFL.travelDist(a, t).toLocaleString(); });
-  }
-  const nudge = { DEN: 26, PAR: 26, ARG: 26 };
-  const anchor = { GHB: 'end', DEN: 'start' };
-  T.forEach(t => {
-    const [x, y] = Pt(t);
-    const grp = ns('g', { style: 'cursor:pointer' });
-    ns('circle', { cx: x, cy: y, r: mapSel === t.id ? 13 : 10, fill: t.colors[0], stroke: t.colors[1], 'stroke-width': 3 }, grp);
-    const lb = ns('text', { x: x + (anchor[t.id] === 'end' ? -8 : anchor[t.id] === 'start' ? 8 : 0), y: y + (nudge[t.id] || -18), fill: 'var(--text)', 'font-size': 13, 'font-weight': 700, 'text-anchor': anchor[t.id] || 'middle', 'paint-order': 'stroke', stroke: 'var(--surface-2)', 'stroke-width': 4 }, grp);
-    lb.textContent = t.city;
-    const ttl = ns('title', {}, grp); ttl.textContent = `${t.full}  (X ${t.x}, Z ${t.z})`;
-    grp.onclick = () => { mapSel = mapSel === t.id ? null : t.id; renderMap(); };
-  });
-  $('#matrix').innerHTML = `<tr><th></th>${T.map(t => `<th>${t.abbr}</th>`).join('')}</tr>` + T.map(a => `<tr><td class="l">${sw(a)} ${esc(a.city)}</td>${T.map(b => `<td class="${mapSel && (a.id === mapSel || b.id === mapSel) && a.id !== b.id ? 'hi' : ''}">${a.id === b.id ? '—' : IFL.travelDist(a, b).toLocaleString()}</td>`).join('')}</tr>`).join('');
-}
-
 // ---------------------------------------------------------------- RETIRED & FORMER PLAYERS
 // Data comes from the public API (/api/v1/players/former), which rebuilds every career from the season archives.
 const POS_ORDER = ['QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K', 'P'];
@@ -2321,7 +2502,7 @@ function renderAdmin() {
   }
   const st = NET.state, s = st.settings, S = st.season;
   const played = S ? S.games.filter(g => g.result).length : 0;
-  const total = S ? S.games.filter(g => !g.playoff).length + 3 : 0;
+  const total = S ? S.games.filter(g => !g.playoff).length + (S.teams.length === 24 ? 7 : 3) : 0;
   const lg = liveGame(), ng = nextGame();
   // can the start of the (next) season still be moved? Only before its first game has begun.
   const nowMs = serverNow(), started = !!S && S.games.some(g => g.result || (g.airStart != null && g.airStart <= nowMs));
@@ -2380,7 +2561,7 @@ function renderAdmin() {
     <form class="form" id="setForm">
       <label>First game each day<input type="time" id="sDaily" value="${s.dailyStart}"><span class="hint">Server time (${esc(st.tz)}).</span></label>
       <label>Season length (days)<input type="number" id="sDays" min="1" max="60" value="${s.seasonDays}"><span class="hint">From the first kickoff to the IFL Bowl. The last day is finals day.</span></label>
-      <label>Minutes between game starts<input type="number" id="sGap" min="9" max="240" value="${s.gapMin}"><span class="hint">A game airs for about 7 min (8–9 with overtime).</span></label>
+      <label>Minutes between game starts<input type="number" id="sGap" min="9" max="240" value="${s.gapMin}"><span class="hint">Games average 8 minutes. Longer games can delay the next kickoff.</span></label>
       <label>Break between seasons (days)<input type="number" id="sBreak" min="0" max="60" value="${s.breakDays}"><span class="hint">0 = next season starts the day after the IFL Bowl.</span></label>
       <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px;color:var(--text)"><input type="checkbox" id="sAuto" ${s.autoNext ? 'checked' : ''}> Start the next season automatically</label>
     </form>
@@ -2391,7 +2572,7 @@ function renderAdmin() {
   ${stadiumAdminHTML()}
   <div class="card panel" id="adminVideos" style="margin-top:12px"><div class="hd"><h3>Saved videos</h3></div><div class="empty">Loading…</div></div>
   <p class="msg ${adminMsg && adminMsg.err ? 'err' : 'ok'}" id="adminMsg">${adminMsg ? esc(adminMsg.text) : ''}</p>`;
-  // mirrors the server's calendar: regular weeks spread over the first days, semis on the second-to-last day, IFL Bowl on the last
+  // mirrors the server's calendar: regular weeks spread over the first days, playoffs on the final day
   const preview = () => {
     const D = Math.max(1, Math.min(60, Math.round(+$('#sDays').value || 1)));
     const gap = Math.max(9, +$('#sGap').value || 9), brk = Math.max(0, Math.round(+$('#sBreak').value || 0));
@@ -2400,19 +2581,19 @@ function renderAdmin() {
     const days = {};
     const cal = (NET.state && NET.state.calendar) || {}, nWeeks = cal.regWeeks || 10, perWeek = cal.perWeek || 4;
     for (let w = 1; w <= nWeeks; w++) { const d = Math.floor((w - 1) * regDays / nWeeks); (days[d] = days[d] || { weeks: [], n: 0 }).weeks.push(w); days[d].n += perWeek; }
-    (days[semis] = days[semis] || { weeks: [], n: 0 }).semis = true; days[semis].n += 2;
+    (days[semis] = days[semis] || { weeks: [], n: 0 }).semis = true; days[semis].n += perWeek === 12 ? 6 : 2;
     (days[fin] = days[fin] || { weeks: [], n: 0 }).bowl = true; days[fin].n += 1;
     const clock = m => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
     const rows = Object.keys(days).map(Number).sort((a, b) => a - b).map(d => {
       const x = days[d], parts = [];
       if (x.weeks.length) parts.push(x.weeks.length > 1 ? `Weeks ${x.weeks[0]}–${x.weeks[x.weeks.length - 1]}` : `Week ${x.weeks[0]}`);
-      if (x.semis) parts.push('Semifinals'); if (x.bowl) parts.push('IFL Bowl');
+      if (x.semis) parts.push(perWeek === 12 ? 'Semifinals + conference championships' : 'Semifinals'); if (x.bowl) parts.push('IFL Bowl');
       const end = hh * 60 + mm + (x.n - 1) * gap + 7;
       return `<span>Day ${d + 1}</span><span>${parts.join(' + ')} · ${x.n} game${x.n === 1 ? '' : 's'}, ${clock(hh * 60 + mm)}–${clock(end)}${(x.n * gap > 1440) ? ' <b style="color:var(--bad)">(too many for one day)</b>' : ''}</span>`;
     });
     rows.push(`<span>Next season</span><span>${$('#sAuto').checked ? `starts on day ${D + brk + 1}` : 'started manually'}</span>`);
     if (cal.next && cal.next.teams > (cal.teamsNow || 0)) {
-      const nd = Math.max(1, D - 1), per = {};
+      const nd = Math.max(1, D - 1, cal.next.autoBump ? cal.next.recommendedDays - 1 : 0), per = {};
       for (let w = 1; w <= cal.next.weeks; w++) { const d = Math.floor((w - 1) * nd / cal.next.weeks); per[d] = (per[d] || 0) + cal.next.perWeek; }
       const most = Math.max(...Object.values(per)), end = hh * 60 + mm + (most - 1) * gap + 7;
       rows.push(`<span>From next season</span><span>${cal.next.teams} teams, ${cal.next.weeks} weeks of ${cal.next.perWeek} games · busiest night ${most} games, ${clock(hh * 60 + mm)}–${clock(end)}${cal.next.autoBump && D < cal.next.recommendedDays ? ` <span class="muted">(the season length moves to ${cal.next.recommendedDays} days automatically when the new teams join, unless you change it)</span>` : ''}</span>`);
@@ -2461,6 +2642,7 @@ function onState() {
   if (view === 'home') renderHome();
   if (view === 'season') renderSeason();
   if (view === 'teams') renderTeams();
+  if (view === 'timeline') renderTimeline();
   if (view === 'history' && !NET.history) renderHistory();
   if (view === 'former') renderFormer();
   if (view === 'records') renderRecords();
@@ -2479,15 +2661,37 @@ setInterval(() => { if (view === 'home' && NET.online && !document.hidden) rende
 // ---------------------------------------------------------------- init
 (async function init() {
   await loadLogos();
+  const query = new URLSearchParams(location.search);
+  const demo = query.get('demo') === 'kyl-arg';
+  if (demo) followLive = false;
   await poll();
+  if (demo) {
+    history.replaceState(null, '', location.pathname + '#/game');
+    const highlight = query.get('play');
+    if (highlight === 'bowl') {
+      $('#bowlFinish').click();
+    } else await showcase();
+    if (highlight === 'blocked-punt' || highlight === 'contact') {
+      const n = P.full.events.findIndex(e => highlight === 'blocked-punt'
+        ? e.banner === 'BLOCKED PUNT'
+        : e.kind === 'pass' && /pass deep/.test(e.text) && e.path?.at(-1)?.m === 'carry' && !e.banner && !/ran ob/.test(e.text));
+      if (n >= 0) {
+        Scrub.seekTo(n);
+        P.vt = P.tl[n].start;
+        P.paused = true;
+        P.wall = performance.now();
+        updateButtons();
+      }
+    }
+    return;
+  }
   if (!NET.online) {
     loadPlayer({ mode: 'exh', home: 'GHB', away: 'PAR', seed: String(Math.floor(Math.random() * 1e9)), label: 'Parikia @ Greene Hill' });
-    $('#exh').open = true;
   } else if (!P) {
     // nothing scheduled: show an exhibition preview so the field isn't empty
-    loadPlayer({ mode: 'exh', home: 'GHB', away: 'PAR', seed: '1', label: 'Exhibition' });
+    loadPlayer({ mode: 'exh', home: 'KYL', away: 'ARG', seed: '2', label: 'Silvers @ Polar Bears · Exhibition' });
   }
   renderBar();
-  const tab = store.get('ifl-tab') || (NET.online ? 'home' : 'game'); if (tab !== 'game') showView(NET.online || tab !== 'home' ? tab : 'game');
+  const tab = requestedTab() || store.get('ifl-tab') || (NET.online ? 'home' : 'game'); if (tab !== 'game') showView(NET.online || tab !== 'home' ? tab : 'game');
 })();
 })();

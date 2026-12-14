@@ -201,3 +201,19 @@ Team stat lines (`box.home.stats`, `box.away.stats`): `fd` first downs, `plays`,
 - Games are deterministic from their seed, so box scores and play-by-play are rebuilt on demand and the last 24 are kept in memory. A cold request for one game costs a few milliseconds.
 - All open streams share one 500 ms timer, which only runs while someone is connected.
 - `/api/state`, `/api/history` and `/api/admin/*` are what the website itself uses. They are not stable. Build on `/api/v1`.
+
+## Conference fields from Season 5
+
+The teams and standings endpoints include `conference` on each division.
+Division IDs use names such as `OFC-West` and `RFC-West`. Team references
+include a boolean `placeholder`. Playoff seeds run from 1 to 4 independently
+within each conference. Use the seed's `conference` together with its number.
+
+Game summaries expose `round` and `conference`. The Bowl has a null conference.
+The broadcast timing field `stage` keeps the value `semi` for all pre-Bowl
+playoff games. Use `round` to distinguish a semifinal from a conference title game.
+
+
+### Game simulation versions
+
+Game summaries include `simVersion`. All new games use version 1. Versions 2 and 3 remain supported for replays of previously started games. Value `1` identifies the original simulation, `2` identifies the original Gamecast 2.0 release and `3` identifies the balanced release. This is separate from the server-wide `engineVersion`. The per-game value governs replay, including for fixtures already underway at the time of an upgrade.

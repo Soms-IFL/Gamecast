@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Laiyford Evergreens">
+  <title>Laiyford Evergreens — Evergreen summit</title>
+  <path fill="#1f6b3a" stroke="#f3f6ff" stroke-width="8" stroke-linejoin="round" d="M50 6L68 31L62 30L79 55L71 53L94 81L59 75V92H41V75L6 81L29 53L21 55L38 30L32 31Z"/>
+  <path fill="#1f6b3a" stroke="#101929" stroke-width="4" stroke-linejoin="round" d="M50 6L68 31L62 30L79 55L71 53L94 81L59 75V92H41V75L6 81L29 53L21 55L38 30L32 31Z"/>
+  <path fill="#0b422e" d="M50 8L65 29L58 27L75 52L64 48L89 78L55 70V88H50Z"/>
+  <path fill="#359359" d="M11 77L37 49L28 51L44 28L38 29L50 10V35L43 50L49 56L32 68Z"/>
+  <path fill="#e2b83d" d="M50 14L59 27L54 26L68 47L57 43L84 74L54 65V86H46V65L16 74L43 43L32 47L46 26L41 27Z"/>
+  <path fill="#b68022" d="M50 41L57 43L84 74L54 65V86H50V58L23 71L45 57ZM50 14L59 27L54 26L68 47L51 37Z"/>
+  <path fill="#f8faff" d="M50 25L48 42L56 53L49 50L26 67L45 44L40 45ZM56 47L72 66L60 61Z"/>
+  <path fill="#ffda6f" d="M46 66L49 64V83H46Z"/>
+</svg>

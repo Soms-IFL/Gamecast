@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Seabrook Revolvers">
+  <title>Seabrook Revolvers — Star and tide</title>
+  <path fill="#12384e" stroke="#f3f6ff" stroke-width="8" stroke-linejoin="round" d="M6 59L17 56L26 25L18 19L52 15L63 6L67 15Q93 16 90 38L81 52L94 62L75 83L42 92L13 81L27 74Z"/>
+  <path fill="#12384e" stroke="#101929" stroke-width="4" stroke-linejoin="round" d="M6 59L17 56L26 25L18 19L52 15L63 6L67 15Q93 16 90 38L81 52L94 62L75 83L42 92L13 81L27 74Z"/>
+  <path fill="#215c70" d="M12 60L20 58L31 23L24 21L54 17L62 10L63 19L44 28L30 66ZM38 86L71 75L90 63L74 80Z"/>
+  <path fill="#f59b47" d="M26 24L52 20L62 12L65 21C88 20 91 45 63 52L79 65L62 69L48 53H41L37 66L22 64L33 28Z"/>
+  <path fill="#bc5529" d="M25 59L37 29L33 57L41 53L37 66L23 64ZM48 53L55 53L71 66L62 69ZM62 12L65 21H59Z"/>
+  <path fill="#ffce75" d="M26 24L52 20L62 12L55 24L33 28ZM65 21Q84 20 83 35Q80 24 65 25Z"/>
+  <path fill="#12384e" d="M45 25H65L72 34L64 46H39Z"/>
+  <path fill="#f8faff" d="M55 26L58 32H65L59 37L61 44L55 40L49 44L51 37L45 32H52Z"/>
+  <path fill="#101929" d="M11 61Q25 52 47 64Q64 73 86 59Q68 86 38 76Z"/>
+  <path fill="#f8faff" d="M11 61Q25 55 45 66Q63 76 87 61Q67 84 39 74Z"/>
+  <path fill="#78cece" d="M11 61Q25 60 43 70Q64 79 87 61Q67 84 39 74Z"/>
+  <path fill="#f59b47" d="M25 81Q49 86 72 76L43 88Z"/>
+</svg>

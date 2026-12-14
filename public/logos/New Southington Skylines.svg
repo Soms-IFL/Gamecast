@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="New Southington Skylines">
+  <title>New Southington Skylines — Skyline at the bend</title>
+  <path fill="#1f2a5a" stroke="#f3f6ff" stroke-width="8" stroke-linejoin="round" d="M6 63L16 58V35L31 29V21L44 16L50 6L56 16L65 21V34L79 29V47L94 44L81 79L50 91L19 80Z"/>
+  <path fill="#1f2a5a" stroke="#101929" stroke-width="4" stroke-linejoin="round" d="M6 63L16 58V35L31 29V21L44 16L50 6L56 16L65 21V34L79 29V47L94 44L81 79L50 91L19 80Z"/>
+  <path fill="#3378bf" d="M20 59V38L31 34V55ZM35 55V23L48 19L50 13L53 19L62 23V49ZM66 49V38L75 35V48Z"/>
+  <path fill="#5bc0eb" d="M20 56V38L31 34V53ZM35 52V23L49 18V49ZM53 45V21L59 24V45ZM66 46V38L73 36V45Z"/>
+  <path fill="#f8faff" d="M39 50V26L44 24V49ZM23 52V40L26 39V51ZM49 18L50 12L52 19Z"/>
+  <path fill="#121e46" d="M31 34L35 36V54L31 55ZM49 18L53 20V50H49Z"/>
+  <path fill="#5bc0eb" d="M11 65Q48 48 88 49L83 58Q48 59 20 76ZM27 77L80 62L76 74L50 85Z"/>
+  <path fill="#347dca" d="M27 77L80 62L74 68L49 80ZM18 73Q44 59 83 56L83 58Q48 59 20 76Z"/>
+  <path fill="#f8faff" d="M14 66Q45 53 81 52Q43 56 18 70Z"/>
+  <path fill="#16234a" d="M42 77L74 67L51 81Z"/>
+</svg>

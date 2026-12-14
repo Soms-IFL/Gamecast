@@ -147,11 +147,11 @@ module.exports = function createRecords(ctx) {
   }
 
   const seasonList = db => db.history.slice().reverse().concat(db.season ? [db.season] : []);
-  const gameKey = (s, g) => [s.number, g.gid, g.seed, (g.out || []).join(','), g.venue ? g.venue.host + g.venue.town : ''].join('|');
+  const gameKey = (s, g) => [s.number, g.gid, g.seed, g.simVersion??1, (g.out || []).join(','), g.venue ? g.venue.host + g.venue.town : ''].join('|');
 
   // ------------------------------------------------------------------ one game
   function analyse(s, g) {
-    const game = new IFL.Game(g.home, g.away, { seed: g.seed, playoff: !!g.playoff, rosters: s.rosters, out: g.out || [], venue: g.venue || undefined });
+    const game = new IFL.Game(g.home, g.away, { seed: g.seed, simVersion:g.simVersion, playoff: !!g.playoff, rosters: s.rosters, out: g.out || [], venue: g.venue || undefined });
     const log = [], st = game.st, mx = game.stMax;
     game.st = function (p, k, v) { log.push([p, k, v, 0]); return st.call(this, p, k, v); };
     game.stMax = function (p, k, v) { log.push([p, k, v, 1]); return mx.call(this, p, k, v); };

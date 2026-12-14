@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Ordmont Wonders">
+  <title>Ordmont Wonders — Northern star</title>
+  <path fill="#153784" stroke="#f3f6ff" stroke-width="8" stroke-linejoin="round" d="M6 28L31 34L29 18L43 24L50 6L57 24L71 18L69 34L94 28L76 77L61 89L50 75L39 89L24 77Z"/>
+  <path fill="#153784" stroke="#101929" stroke-width="4" stroke-linejoin="round" d="M6 28L31 34L29 18L43 24L50 6L57 24L71 18L69 34L94 28L76 77L61 89L50 75L39 89L24 77Z"/>
+  <path fill="#101f59" d="M10 32L30 42L50 64L70 42L90 32L74 75L61 85L50 71L39 85L26 75Z"/>
+  <path fill="#63e3e1" d="M12 35L29 40L38 62L50 43L62 62L71 40L88 35L72 74L61 82L50 66L39 82L28 74Z"/>
+  <path fill="#2294bf" d="M16 40L32 71L39 77L50 60L61 77L68 71L84 40L72 74L61 82L50 66L39 82L28 74Z"/>
+  <path fill="#f8faff" d="M17 40L26 43L36 69L29 63ZM83 40L74 43L64 69L71 63Z"/>
+  <path fill="#153784" d="M50 50L61 68L50 59L39 68Z"/>
+  <path fill="#63e3e1" d="M33 24L41 28L34 30ZM67 24L59 28L66 30Z"/>
+  <path fill="#f8faff" d="M50 12L55 29L69 33L55 37L50 51L45 37L31 33L45 29Z"/>
+  <path fill="#a2edff" d="M50 33L69 33L55 37L50 51ZM50 33L31 33L45 29L50 12Z"/>
+</svg>
